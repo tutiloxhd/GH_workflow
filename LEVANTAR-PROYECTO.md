@@ -144,8 +144,10 @@ configurado, ejecuta desde la raíz:
 npm run dev
 ```
 
-El comando inicia API, frontend, sincronizador, worker y scheduler en la misma
-terminal. Presiona Ctrl+C para detenerlos. Si uno termina inesperadamente, el
+El comando comprueba que los puertos 3000 y 4200 estén libres, inicia la API y
+espera a que responda con conexión a la base. Después inicia Angular, el
+sincronizador, el worker y el scheduler en la misma terminal. Abre el enlace
+cuando Angular termine de compilar. Presiona Ctrl+C para detenerlos. Si uno termina inesperadamente, el
 lanzador detiene los demás. No ejecuta instalaciones ni migraciones; prepara la
 base previamente según las secciones anteriores. No inicies una segunda copia
 del comando mientras la primera siga activa.
