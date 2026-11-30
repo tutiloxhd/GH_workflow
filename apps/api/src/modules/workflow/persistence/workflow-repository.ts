@@ -127,16 +127,7 @@ export async function listWorkflowSummaries(
     auctionTo?: Date | undefined;
   },
 ) {
-  const visibility =
-    query.visibleToUserId === null
-      ? undefined
-      : sql`(EXISTS (SELECT 1 FROM workflow_participants wp
-                      WHERE wp.workflow_instance_id = ${workflowInstances.id}
-                        AND wp.user_id = ${query.visibleToUserId} AND wp.valid_to IS NULL)
-             OR EXISTS (SELECT 1 FROM task_instances ti
-                         WHERE ti.workflow_instance_id = ${workflowInstances.id}
-                           AND (ti.assigned_user_id = ${query.visibleToUserId}
-                                OR ti.backup_user_id = ${query.visibleToUserId})))`;
+  const visibility = workflowVisibility(query.visibleToUserId);
 
   const filters = and(
     visibility,
@@ -216,16 +207,7 @@ export async function listWorkflowFilterOptions(
   executor: DatabaseExecutor,
   visibleToUserId: number | null,
 ) {
-  const visibility =
-    visibleToUserId === null
-      ? undefined
-      : sql`(EXISTS (SELECT 1 FROM workflow_participants wp
-                      WHERE wp.workflow_instance_id = ${workflowInstances.id}
-                        AND wp.user_id = ${visibleToUserId} AND wp.valid_to IS NULL)
-             OR EXISTS (SELECT 1 FROM task_instances ti
-                         WHERE ti.workflow_instance_id = ${workflowInstances.id}
-                           AND (ti.assigned_user_id = ${visibleToUserId}
-                                OR ti.backup_user_id = ${visibleToUserId})))`;
+  const visibility = workflowVisibility(visibleToUserId);
   const [locations, responsibles] = await Promise.all([
     executor
       .selectDistinct({ commune: properties.commune, region: properties.region })
@@ -908,4 +890,43 @@ export async function findTasksOfUser(
       thisWeek: summary?.thisWeek ?? 0,
     },
   };
+}
+
+function workflowVisibility(visibleToUserId: number | null) {
+  return visibleToUserId === null
+      ? undefined
+      : sql`(EXISTS (SELECT 1 FROM workflow_participants wp
+                      WHERE wp.workflow_instance_id = ${workflowInstances.id}
+                        AND wp.user_id = ${visibleToUserId} AND wp.valid_to IS NULL)
+             OR EXISTS (SELECT 1 FROM task_instances ti
+                         WHERE ti.workflow_instance_id = ${workflowInstances.id}
+                           AND (ti.assigned_user_id = ${visibleToUserId}
+                                OR ti.backup_user_id = ${visibleToUserId})))`;
+}
+
+export function findCalendarProperties(executor: DatabaseExecutor, userId: number | null, from: Date, to: Date) {
+  return executor.select({
+    workflowId: workflowInstances.id, title: properties.title, commune: properties.commune,
+    status: workflowInstances.status, auctionAt: properties.auctionAt, guaranteePaymentAt: properties.guaranteePaymentAt,
+  }).from(workflowInstances).innerJoin(properties, eq(properties.id, workflowInstances.propertyId))
+    .where(and(workflowVisibility(userId), or(
+      and(gte(properties.auctionAt, from), lt(properties.auctionAt, to)),
+      and(gte(properties.guaranteePaymentAt, from), lt(properties.guaranteePaymentAt, to)),
+    )));
+}
+
+export function findDocumentPhotos(executor: DatabaseExecutor, userId: number | null, limit: number, offset: number, search: string) {
+  return executor.select({
+    id: taskEvidencePhotos.id, createdAt: taskEvidencePhotos.createdAt, taskId: taskInstances.id,
+    taskName: taskDefinitions.name, workflowId: workflowInstances.id, title: properties.title,
+  }).from(taskEvidencePhotos)
+    .innerJoin(taskInstances, eq(taskInstances.id, taskEvidencePhotos.taskInstanceId))
+    .innerJoin(taskDefinitions, eq(taskDefinitions.id, taskInstances.taskDefinitionId))
+    .innerJoin(workflowInstances, eq(workflowInstances.id, taskInstances.workflowInstanceId))
+    .innerJoin(properties, eq(properties.id, workflowInstances.propertyId))
+    .where(and(workflowVisibility(userId), search ? or(
+      sql`LOCATE(${search}, ${properties.title}) > 0`, sql`LOCATE(${search}, ${taskDefinitions.name}) > 0`,
+    ) : undefined))
+    .orderBy(desc(workflowInstances.id), asc(taskInstances.id), desc(taskEvidencePhotos.id))
+    .limit(limit).offset(offset);
 }

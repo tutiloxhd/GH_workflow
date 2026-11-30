@@ -1,0 +1,19 @@
+<header class="page-header"><div><h1>Calendario semanal</h1><p>{{ week().days[0].label }} – {{ week().days[6].label }} · {{ week().days[6].key.slice(0, 4) }}</p></div>
+  <nav class="page-actions" aria-label="Seleccionar semana"><button class="button" (click)="move(-1)">Anterior</button><button class="button" (click)="offset.set(0)">Esta semana</button><button class="button" (click)="move(1)">Siguiente</button></nav>
+</header>
+<div class="page-body"><div class="card">
+  @if (result.error()) { <p role="alert">No se pudo cargar el calendario. <button class="button" (click)="result.reload()">Reintentar</button></p> }
+  @else if (result.isLoading()) { <p role="status">Cargando calendario…</p> }
+  @else {
+    @for (day of days(); track day.key) {
+      <section><h2>{{ day.label }}</h2><div class="events">
+        @for (event of day.events; track event.workflowId + event.kind) {
+          <a class="event" [class.guarantee]="event.kind === 'guarantee'" [routerLink]="['/workflows', event.workflowId]">
+            <strong>{{ time(event.at) }} · {{ event.kind === 'auction' ? 'Remate' : 'Pago de garantía' }}</strong>
+            <span>{{ event.title || 'Remate ' + event.workflowId }}</span><small>{{ event.commune }} {{ statuses[event.status] }}</small>
+          </a>
+        } @empty { <small>Sin eventos</small> }
+      </div></section>
+    }
+  }
+</div></div>

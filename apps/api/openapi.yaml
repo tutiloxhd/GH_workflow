@@ -545,6 +545,64 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
 
+  /api/calendar-events:
+    get:
+      operationId: listCalendarEvents
+      summary: Remates y pagos de garantía visibles en un intervalo de hasta ocho días
+      parameters:
+        - { in: query, name: from, required: true, description: Inicio incluido, schema: { type: string, format: date-time } }
+        - { in: query, name: to, required: true, description: Fin excluido, schema: { type: string, format: date-time } }
+      responses:
+        '200':
+          description: Eventos ordenados por fecha
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [events]
+                properties:
+                  events:
+                    type: array
+                    items:
+                      type: object
+                      required: [workflowId, title, commune, status, kind, at]
+                      properties:
+                        workflowId: { type: integer }
+                        title: { type: [string, 'null'] }
+                        commune: { type: [string, 'null'] }
+                        status: { type: string }
+                        kind: { enum: [auction, guarantee] }
+                        at: { type: string, format: date-time }
+  /api/documents:
+    get:
+      operationId: listDocuments
+      summary: Fotografías de evidencia visibles agrupadas por remate y tarea
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+        - { in: query, name: search, schema: { type: string, maxLength: 150 }, description: Texto del nombre de tarea o propiedad }
+      responses:
+        '200':
+          description: Página de metadatos de fotografías
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [photos, hasMore]
+                properties:
+                  hasMore: { type: boolean }
+                  photos:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, createdAt, taskId, taskName, workflowId, title]
+                      properties:
+                        id: { type: integer }
+                        createdAt: { type: string, format: date-time }
+                        taskId: { type: integer }
+                        taskName: { type: string }
+                        workflowId: { type: integer }
+                        title: { type: [string, 'null'] }
   /api/tasks/mine:
     get:
       operationId: listMyTasks

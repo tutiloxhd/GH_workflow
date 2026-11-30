@@ -10,6 +10,8 @@ import { resolveEvidenceForm } from '../domain/evidence-forms.js';
 import { isAdmin, type Actor } from '../domain/task-rules.js';
 import type { WorkflowStatus } from '../domain/statuses.js';
 import {
+  findCalendarProperties,
+  findDocumentPhotos,
   findCurrentParticipants,
   findEvidenceOfWorkflow,
   findEvidencePhotosOfWorkflow,
@@ -261,4 +263,19 @@ export async function listMyTasks(
       auctionAt: toIso(task.auctionAt),
     },
   })), total, metrics, ...page };
+}
+
+export async function listCalendarEvents(dependencies: WorkflowDependencies, actor: Actor, from: Date, to: Date) {
+  const rows = await findCalendarProperties(dependencies.database.db, isAdmin(actor) ? null : actor.id, from, to);
+  const events = rows.flatMap(({ auctionAt, guaranteePaymentAt, ...property }) =>
+    ([['auction', auctionAt], ['guarantee', guaranteePaymentAt]] as const).flatMap(([kind, date]) =>
+      date && date >= from && date < to ? [{ ...property, kind, at: date.toISOString() }] : [],
+    ),
+  );
+  return { events: events.sort((a, b) => a.at.localeCompare(b.at) || a.workflowId - b.workflowId) };
+}
+
+export async function listDocuments(dependencies: WorkflowDependencies, actor: Actor, page: PageQuery, search: string) {
+  const rows = await findDocumentPhotos(dependencies.database.db, isAdmin(actor) ? null : actor.id, page.limit + 1, page.offset, search);
+  return { photos: rows.slice(0, page.limit), hasMore: rows.length > page.limit };
 }

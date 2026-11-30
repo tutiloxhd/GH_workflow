@@ -22,8 +22,8 @@ const NAVIGATION: readonly NavigationEntry[] = [
   { label: 'Inicio', icon: 'home', path: '/' },
   { label: 'Mis tareas', icon: 'flag', path: '/mis-tareas' },
   { label: 'Sin workflow', icon: 'home', path: '/propiedades-sin-workflow', isAdminOnly: true },
-  { label: 'Calendario', icon: 'calendar' },
-  { label: 'Documentos', icon: 'file' },
+  { label: 'Calendario', icon: 'calendar', path: '/calendario' },
+  { label: 'Documentos', icon: 'file', path: '/documentos' },
   { label: 'Reportes', icon: 'chart' },
   { label: 'Panel de control', icon: 'settings', path: '/panel-de-control', isAdminOnly: true },
   { label: 'Flujos', icon: 'hammer', path: '/flujos', isAdminOnly: true },
@@ -65,6 +65,8 @@ export class AppShell {
     if (path.startsWith('/flujos/')) return 'Editar flujo';
     return ({
       '/': 'Remates',
+      '/calendario': 'Calendario',
+      '/documentos': 'Documentos',
       '/mis-tareas': 'Mis tareas',
       '/mi-perfil': 'Mi perfil',
       '/propiedades-sin-workflow': 'Propiedades sin workflow',

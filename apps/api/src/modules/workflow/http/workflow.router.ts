@@ -22,6 +22,8 @@ import type {
 import {
   getWorkflowDetail,
   getWorkflowEvents,
+  listCalendarEvents,
+  listDocuments,
   listMyTasks,
   listProperties,
   listWorkflows,
@@ -81,6 +83,11 @@ const workflowsQuery = z.strictObject({
   auctionFrom: instant.optional(),
   auctionTo: instant.optional(),
 });
+const calendarQuery = z.strictObject({ from: instant, to: instant }).refine(
+  ({ from, to }) => to > from && to.getTime() - from.getTime() <= 8 * 86_400_000,
+  { message: 'El intervalo debe ser de hasta ocho días' },
+);
+const documentsQuery = z.strictObject({ ...pageFields, search: z.string().trim().max(150).default('') });
 const propertiesQuery = z.strictObject({
   ...pageFields,
   withoutWorkflow: z.enum(['true', 'false']).optional(),
@@ -115,6 +122,15 @@ export function createWorkflowRouter(
 ): Router {
   const router = Router();
   router.use(requireSession(identity));
+
+  router.get('/calendar-events', async (request, response) => {
+    const query = parse(calendarQuery, request.query, response);
+    if (query) response.json(await listCalendarEvents(workflow, actorOf(response), query.from, query.to));
+  });
+  router.get('/documents', async (request, response) => {
+    const query = parse(documentsQuery, request.query, response);
+    if (query) response.json(await listDocuments(workflow, actorOf(response), query, query.search));
+  });
 
   // Responde el detalle actualizado del workflow tras un comando exitoso.
   async function respond(

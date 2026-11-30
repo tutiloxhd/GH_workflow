@@ -1,0 +1,19 @@
+<header class="page-header"><div><h1>Documentos</h1><p>Fotos de evidencia de los remates</p></div></header>
+<div class="page-body"><section class="card">
+  <div class="toolbar"><strong>Repositorio de documentos</strong><input #query type="search" maxlength="150" aria-label="Buscar por tarea o propiedad" placeholder="Buscar por tarea o propiedad" (input)="filter(query.value)"></div>
+  @if (result.error()) { <p role="alert">No se pudieron cargar las fotos. <button class="button" (click)="result.reload()">Reintentar</button></p> }
+  @else if (result.isLoading()) { <p role="status">Cargando fotos…</p> }
+  @else if (result.hasValue()) {
+    @for (photo of result.value().photos; track photo.id) {
+      <article><img [src]="photoUrl(photo)" alt="" loading="lazy">
+        <div><strong>{{ photo.taskName }}</strong><small>{{ date(photo.createdAt) }}</small>
+        <a [routerLink]="['/workflows', photo.workflowId]">{{ photo.title || 'Remate ' + photo.workflowId }}</a></div>
+        <a [href]="photoUrl(photo)" target="_blank" rel="noopener" [attr.aria-label]="'Ver foto de ' + photo.taskName + ' en otra pestaña'">Ver foto</a>
+      </article>
+    } @empty { <p>{{ search() ? 'Ninguna foto coincide con la búsqueda.' : 'Sin fotos de evidencia.' }}</p> }
+    @if (offset() > 0 || result.value().hasMore) {
+      <footer><button class="button" [disabled]="offset() === 0" (click)="offset.set(offset() - limit)">Anterior</button>
+      <span>Página {{ offset() / limit + 1 }}</span><button class="button" [disabled]="!result.value().hasMore" (click)="offset.set(offset() + limit)">Siguiente</button></footer>
+    }
+  }
+</section></div>

@@ -20,6 +20,16 @@ export const routes: Routes = [
         loadComponent: () => import('./pages/home/home-page').then((page) => page.HomePage),
       },
       {
+        path: 'calendario',
+        title: 'Calendario · GrupoHouse',
+        loadComponent: () => import('./pages/calendar/calendar-page').then(page => page.CalendarPage),
+      },
+      {
+        path: 'documentos',
+        title: 'Documentos · GrupoHouse',
+        loadComponent: () => import('./pages/documents/documents-page').then(page => page.DocumentsPage),
+      },
+      {
         path: 'mis-tareas',
         title: 'Mis tareas · GrupoHouse',
         loadComponent: () =>
