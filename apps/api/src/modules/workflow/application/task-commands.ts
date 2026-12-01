@@ -18,6 +18,7 @@ import {
   deleteEvidencePhoto,
   findEvidencePhoto,
   insertParticipant,
+  upsertAuctionResult,
   upsertEvidence,
   type TaskRecord,
 } from '../persistence/workflow-repository.js';
@@ -184,6 +185,9 @@ export async function submitTaskEvidence(
       formData: parsed.data,
       submittedAt: context.now,
     });
+    if (definition.code === 'PARTICIPATE_AND_RECORD_RESULT') {
+      await upsertAuctionResult(context.executor, taskId, parsed.data);
+    }
     context.record({ taskId, eventType: 'EVIDENCE_SUBMITTED', details: { code: definition.code } });
     return succeed({ workflowId: context.workflow.id });
   });

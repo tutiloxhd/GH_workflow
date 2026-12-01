@@ -308,8 +308,7 @@ Los scripts deben indicar propósito y ambiente, evitar credenciales, ser idempo
 
 ### admin_new
 
-- Es un sistema externo y de solo lectura.
-- El sistema nuevo nunca escribe en admin_new.
+- Es de solo lectura para la aplicación, salvo el volcado de auction_results mediante un procedimiento almacenado dedicado. La excepción no autoriza escrituras directas ni otros destinos.
 - El acceso se encapsula detrás de un adaptador.
 - El dominio no depende de nombres de tablas legacy.
 - Se conserva identificador de origen y metadata de sincronización.

@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  bigint,
   boolean,
   check,
   customType,
@@ -411,6 +412,20 @@ export const taskEvidenceSubmissions = mysqlTable(
     }),
   ],
 );
+
+export const auctionResults = mysqlTable('auction_results', {
+  taskInstanceId: referenceId('task_instance_id').primaryKey(),
+  bidderCount: int('bidder_count', { unsigned: true }),
+  outcome: text('outcome'),
+  awardedAmountClp: bigint('awarded_amount_clp', { mode: 'number', unsigned: true }),
+  notes: text('notes'),
+}, (table) => [
+  foreignKey({
+    name: 'fk_auction_results_evidence',
+    columns: [table.taskInstanceId],
+    foreignColumns: [taskEvidenceSubmissions.taskInstanceId],
+  }).onDelete('cascade'),
+]);
 
 const photoBytes = customType<{ data: Buffer; driverData: Buffer }>({
   dataType: () => 'mediumblob',

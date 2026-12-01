@@ -482,6 +482,26 @@ describe('motor del workflow', () => {
       expect((await submitEvidenceAs(context, cast.cookies.bidder, taskId, {
         bidderCount: 0, outcome: 'DESERTED',
       })).body).toMatchObject({ code: 'INVALID_EVIDENCE', invalidFields: ['outcome'] });
+      const readResult = async () => {
+        const [rows] = await context.database.pool.query<RowDataPacket[]>(
+          'SELECT bidder_count, outcome, awarded_amount_clp, notes FROM auction_results WHERE task_instance_id = ?',
+          [taskId],
+        );
+        return rows;
+      };
+      expect(await readResult()).toEqual([]);
+      expect((await submitEvidenceAs(context, cast.cookies.bidder, taskId, {
+        bidderCount: 2, outcome: 'AWARDED', awardedAmountClp: 1000000, notes: 'Prueba',
+      })).status).toBe(200);
+      const awarded = await readResult();
+      expect(awarded).toMatchObject([{ bidder_count: 2, outcome: 'AWARDED', notes: 'Prueba' }]);
+      expect(Number(awarded[0]?.awarded_amount_clp)).toBe(1000000);
+      expect((await submitEvidenceAs(context, cast.cookies.bidder, taskId, {
+        bidderCount: 0, outcome: 'NOT_AWARDED',
+      })).status).toBe(200);
+      expect(await readResult()).toEqual([{
+        bidder_count: 0, outcome: 'NOT_AWARDED', awarded_amount_clp: null, notes: null,
+      }]);
     });
   });
 
