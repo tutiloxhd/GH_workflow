@@ -486,6 +486,34 @@ describe('motor del workflow', () => {
   });
 
   describe('listados', () => {
+    it('el reporte aplica sesión, visibilidad, período de remate y titular del atraso', async () => {
+      const visible = await startAndAssign();
+      await startWorkflowFor(context, cast, await givenProperty(context, '2026-12-14T13:00:00Z'));
+      expect((await completeByCode(visible.id, 'ASSIGN_MANAGER_AND_BIDDER')).status).toBe(200);
+      const task = taskOf(visible, 'LEGAL_REVIEW');
+      await context.database.pool.execute(
+        'UPDATE task_instances SET due_at = ?, assigned_user_id = ? WHERE id = ?',
+        [new Date(context.clock.now().getTime() - 1000), cast.legal.id, task.id],
+      );
+      const path = '/api/reports/workflows';
+      const report = (cookie: string, suffix = '') =>
+        callApi(context, 'GET', path + suffix, { sessionCookie: cookie });
+      expect((await callApi(context, 'GET', path)).status).toBe(401);
+      expect((await report(cast.cookies.admin, '?from=2026-12-07T03:00:00Z')).status).toBe(400);
+      expect((await report(cast.cookies.admin)).body).toMatchObject({
+        states: [{ status: 'ACTIVE', total: 2 }],
+      });
+      expect((await report(cast.cookies.manager)).body).toEqual({
+        states: [{ status: 'ACTIVE', total: 1 }],
+        overdue: [{ userId: cast.legal.id, name: cast.legal.name, total: 1 }],
+      });
+      const nextWeek = '?from=2026-12-14T03:00:00Z&to=2026-12-21T03:00:00Z';
+      expect((await report(cast.cookies.admin, nextWeek)).body).toMatchObject({
+        states: [{ status: 'ACTIVE', total: 1 }],
+      });
+      expect((await report(cast.cookies.manager, nextWeek)).body).toEqual({ states: [], overdue: [] });
+    });
+
     it('el tablero muestra todo al admin y solo lo propio a los demás', async () => {
       const mine = await startAndAssign();
       await startWorkflowFor(context, cast, await givenProperty(context));

@@ -20,6 +20,11 @@ export const routes: Routes = [
         loadComponent: () => import('./pages/home/home-page').then((page) => page.HomePage),
       },
       {
+        path: 'reportes',
+        title: 'Reportes · GrupoHouse',
+        loadComponent: () => import('./pages/reports/reports-page').then(page => page.ReportsPage),
+      },
+      {
         path: 'calendario',
         title: 'Calendario · GrupoHouse',
         loadComponent: () => import('./pages/calendar/calendar-page').then(page => page.CalendarPage),

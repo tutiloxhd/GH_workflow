@@ -1,0 +1,46 @@
+<header class="page-header"><div><h1>Reportes</h1><p>Informe de gerencia · {{ period() }}</p></div>
+  <div class="page-actions">
+    <button class="button" (click)="download()" [disabled]="exporting() || !totals().workflows">{{ exporting() ? 'Exportando…' : 'Exportar CSV' }}</button>
+    <button class="button" (click)="print()">Imprimir</button>
+  </div>
+</header>
+<main class="page-body">
+  <nav aria-label="Período del informe">
+    <button class="button" [attr.aria-pressed]="!all()" (click)="selectPeriod(false, weekOffset())">Por semana</button>
+    <button class="button" [attr.aria-pressed]="all()" (click)="selectPeriod(true, weekOffset())">Todas las semanas</button>
+    @if (!all()) {
+      <button class="button" (click)="selectPeriod(false, weekOffset()-1)">Semana anterior</button>
+      <button class="button" (click)="selectPeriod(false, weekOffset()+1)">Semana siguiente</button>
+    }
+  </nav>
+  @if (exportError()) { <p role="alert">No se pudo exportar el informe. Vuelve a intentarlo.</p> }
+  @if (report.error()) { <p role="alert">No se pudo cargar el resumen. <button class="button" (click)="report.reload()">Reintentar</button></p> }
+  @else if (report.hasValue()) {
+    <div class="cards">
+      <section class="card"><h2>Estado de los remates</h2><strong class="metric">{{ totals().workflows }}</strong><p>Remates del período</p>
+        @for (state of states; track state) { <div class="row"><span>{{ labels[state] }}</span><b>{{ totals().states.get(state) ?? 0 }}</b></div> }
+      </section>
+      <section class="card"><h2>Atrasos por responsable</h2><strong class="metric">{{ totals().tasks }}</strong><p>Tareas abiertas con plazo vencido</p>
+        @for (owner of report.value().overdue; track owner.userId) { <div class="row"><span>{{ owner.name ?? 'Sin asignar' }}</span><b>{{ owner.total }}</b></div> }
+        @empty { <p>Sin tareas atrasadas para este período.</p> }
+      </section>
+    </div>
+  } @else { <p role="status">Cargando resumen…</p> }
+  <section class="card"><h2>Detalle de remates</h2>
+    @if (detail.error()) { <p role="alert">No se pudo cargar el detalle. <button class="button" (click)="detail.reload()">Reintentar</button></p> }
+    @else if (detail.hasValue()) {
+      @if (detail.value().workflows.length) {
+        <div class="table-wrap"><table><thead><tr><th>Remate</th><th>Fecha</th><th>Estado</th><th>Tarea actual</th><th>Responsable actual</th><th>Tareas atrasadas</th></tr></thead>
+        <tbody>@for (row of detail.value().workflows; track row.id) {
+          <tr><td><a [routerLink]="['/workflows',row.id]">{{ row.property.title || 'Remate '+row.id }}</a></td><td>{{ formatDate(row.auctionAt) }}</td>
+          <td>{{ labels[row.status] }}</td><td>{{ row.currentTask?.name ?? '—' }}</td><td>{{ row.currentTask?.responsibleName ?? '—' }}</td><td>{{ row.overdueTaskCount }}</td></tr>
+        }</tbody></table></div>
+      } @else { <p>No hay remates en este período.</p> }
+      @if (detail.value().total > limit || offset()) {
+        <footer><button class="button" [disabled]="!offset()" (click)="offset.set(offset()-limit)">Anterior</button>
+        Página {{ offset()/limit+1 }} · {{ detail.value().total }} remates
+        <button class="button" [disabled]="offset()+limit >= detail.value().total" (click)="offset.set(offset()+limit)">Siguiente</button></footer>
+      }
+    } @else { <p role="status">Cargando detalle…</p> }
+  </section>
+</main>

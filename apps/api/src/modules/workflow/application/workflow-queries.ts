@@ -11,6 +11,7 @@ import { isAdmin, type Actor } from '../domain/task-rules.js';
 import type { WorkflowStatus } from '../domain/statuses.js';
 import {
   findCalendarProperties,
+  readReportTotals,
   findDocumentPhotos,
   findCurrentParticipants,
   findEvidenceOfWorkflow,
@@ -32,6 +33,14 @@ import {
 import type { WorkflowDependencies } from './workflow-dependencies.js';
 
 type ReadFailure = 'WORKFLOW_NOT_FOUND' | 'FORBIDDEN';
+
+export function getWorkflowReport(
+  dependencies: WorkflowDependencies,
+  actor: Actor,
+  period: { from?: Date | undefined; to?: Date | undefined },
+) {
+  return readReportTotals(dependencies.database.db, isAdmin(actor) ? null : actor.id, dependencies.clock.now(), period);
+}
 
 async function authorizeRead(
   dependencies: WorkflowDependencies,

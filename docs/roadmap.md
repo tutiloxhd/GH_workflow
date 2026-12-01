@@ -71,7 +71,7 @@ Decisiones de alcance que siguen vigentes:
 | ID | Ítem | Estado |
 | --- | --- | --- |
 | D1 | Calendario de remates | Pendiente |
-| D2 | Reportes: atrasos por responsable, estado de remates | Pendiente |
+| D2 | Reportes: atrasos por responsable, estado de remates | Implementado con filtro semanal, detalle paginado y exportación CSV |
 | D3 | Recuperar y cambiar contraseña | Pendiente |
 | D4 | Login único con las credenciales de `admin_new` o propio | Bloqueado (N7) |
 

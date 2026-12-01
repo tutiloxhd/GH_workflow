@@ -1,4 +1,4 @@
-import { calendarWeek } from './calendar-page';
+import { calendarWeek } from '../../core/time/calendar-week';
 
 describe('semana del calendario', () => {
   it('ubica el domingo al final de la semana incluso al cambiar de año', () => {

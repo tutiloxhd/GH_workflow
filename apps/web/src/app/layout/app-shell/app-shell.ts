@@ -24,7 +24,7 @@ const NAVIGATION: readonly NavigationEntry[] = [
   { label: 'Sin workflow', icon: 'home', path: '/propiedades-sin-workflow', isAdminOnly: true },
   { label: 'Calendario', icon: 'calendar', path: '/calendario' },
   { label: 'Documentos', icon: 'file', path: '/documentos' },
-  { label: 'Reportes', icon: 'chart' },
+  { label: 'Reportes', icon: 'chart', path: '/reportes' },
   { label: 'Panel de control', icon: 'settings', path: '/panel-de-control', isAdminOnly: true },
   { label: 'Flujos', icon: 'hammer', path: '/flujos', isAdminOnly: true },
   { label: 'Feriados', icon: 'calendar', path: '/feriados', isAdminOnly: true },
@@ -66,6 +66,7 @@ export class AppShell {
     return ({
       '/': 'Remates',
       '/calendario': 'Calendario',
+      '/reportes': 'Reportes',
       '/documentos': 'Documentos',
       '/mis-tareas': 'Mis tareas',
       '/mi-perfil': 'Mi perfil',

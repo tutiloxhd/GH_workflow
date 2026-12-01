@@ -904,6 +904,35 @@ function workflowVisibility(visibleToUserId: number | null) {
                                 OR ti.backup_user_id = ${visibleToUserId})))`;
 }
 
+export async function readReportTotals(
+  executor: DatabaseExecutor,
+  visibleToUserId: number | null,
+  now: Date,
+  period: { from?: Date | undefined; to?: Date | undefined },
+) {
+  const scope = and(
+    workflowVisibility(visibleToUserId),
+    period.from ? gte(properties.auctionAt, period.from) : undefined,
+    period.to ? lt(properties.auctionAt, period.to) : undefined,
+  );
+  const states = await executor
+    .select({ status: workflowInstances.status, total: count() })
+    .from(workflowInstances)
+    .innerJoin(properties, eq(properties.id, workflowInstances.propertyId))
+    .where(scope)
+    .groupBy(workflowInstances.status);
+  const overdue = await executor
+    .select({ userId: users.id, name: users.name, total: count() })
+    .from(taskInstances)
+    .innerJoin(workflowInstances, eq(workflowInstances.id, taskInstances.workflowInstanceId))
+    .innerJoin(properties, eq(properties.id, workflowInstances.propertyId))
+    .leftJoin(users, eq(users.id, taskInstances.assignedUserId))
+    .where(and(scope, inArray(taskInstances.status, ['READY', 'IN_PROGRESS']), lt(taskInstances.dueAt, now)))
+    .groupBy(users.id, users.name)
+    .orderBy(desc(count()), asc(users.name), asc(users.id));
+  return { states, overdue };
+}
+
 export function findCalendarProperties(executor: DatabaseExecutor, userId: number | null, from: Date, to: Date) {
   return executor.select({
     workflowId: workflowInstances.id, title: properties.title, commune: properties.commune,

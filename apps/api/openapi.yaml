@@ -28,6 +28,40 @@ tags:
   - name: holidays
     description: Feriados de Chile usados para contar plazos en días hábiles
 paths:
+  /api/reports/workflows:
+    get:
+      operationId: getWorkflowReport
+      summary: Estados y tareas vencidas por titular para los remates visibles del período
+      description: Omitir ambos extremos para todas las semanas o enviar ambos para un intervalo de hasta ocho días según fecha del remate.
+      parameters:
+        - { in: query, name: from, description: Inicio incluido, schema: { type: string, format: date-time } }
+        - { in: query, name: to, description: Fin excluido, schema: { type: string, format: date-time } }
+      responses:
+        '200':
+          description: Totales del período completo
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [states, overdue]
+                properties:
+                  states:
+                    type: array
+                    items:
+                      type: object
+                      required: [status, total]
+                      properties:
+                        status: { enum: [ACTIVE, SUSPENDED, COMPLETED, CANCELLED] }
+                        total: { type: integer }
+                  overdue:
+                    type: array
+                    items:
+                      type: object
+                      required: [userId, name, total]
+                      properties:
+                        userId: { type: [integer, 'null'] }
+                        name: { type: [string, 'null'] }
+                        total: { type: integer }
   /api/health:
     get:
       operationId: getHealth

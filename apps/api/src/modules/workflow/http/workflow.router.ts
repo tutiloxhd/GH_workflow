@@ -23,6 +23,7 @@ import {
   getWorkflowDetail,
   getWorkflowEvents,
   listCalendarEvents,
+  getWorkflowReport,
   listDocuments,
   listMyTasks,
   listProperties,
@@ -88,6 +89,7 @@ const calendarQuery = z.strictObject({ from: instant, to: instant }).refine(
   { message: 'El intervalo debe ser de hasta ocho días' },
 );
 const documentsQuery = z.strictObject({ ...pageFields, search: z.string().trim().max(150).default('') });
+const reportQuery = z.union([calendarQuery, z.strictObject({})]);
 const propertiesQuery = z.strictObject({
   ...pageFields,
   withoutWorkflow: z.enum(['true', 'false']).optional(),
@@ -126,6 +128,10 @@ export function createWorkflowRouter(
   router.get('/calendar-events', async (request, response) => {
     const query = parse(calendarQuery, request.query, response);
     if (query) response.json(await listCalendarEvents(workflow, actorOf(response), query.from, query.to));
+  });
+  router.get('/reports/workflows', async (request, response) => {
+    const period = parse(reportQuery, request.query, response);
+    if (period) response.json(await getWorkflowReport(workflow, actorOf(response), period));
   });
   router.get('/documents', async (request, response) => {
     const query = parse(documentsQuery, request.query, response);
