@@ -420,6 +420,7 @@ export async function processNotificationOutbox(
          FROM notification_outbox
         WHERE processed_at IS NULL AND available_at <= ?
           AND (locked_until IS NULL OR locked_until < ?)
+          AND event_type <> 'AUCTION_RESULT_EXPORT_REQUESTED'
         ORDER BY id
         LIMIT ${BATCH_SIZE}
         FOR UPDATE SKIP LOCKED`,

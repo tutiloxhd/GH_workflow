@@ -1,3 +1,4 @@
+import { exportAuctionResult, recordAuctionExportAttempt } from '../../admin-new-sync/persistence/export-auction-result.js';
 import { fail, succeed, type Result } from '../../../platform/result.js';
 import { evidenceSchemaFor, resolveEvidenceForm } from '../domain/evidence-forms.js';
 import { isValidEvidencePhoto, MAX_EVIDENCE_PHOTOS } from '../domain/evidence-photos.js';
@@ -194,12 +195,12 @@ export async function submitTaskEvidence(
   return outcome.isSuccess ? outcome : fail({ code: outcome.failure });
 }
 
-export function completeTask(
+export async function completeTask(
   dependencies: WorkflowDependencies,
   actor: Actor,
   taskId: number,
-): Promise<Result<TaskCommandResult, WorkflowFailure>> {
-  return runTaskCommand(dependencies, taskId, actor.id, async (context) => {
+): Promise<Result<TaskCommandResult & { auctionExportPending?: true }, WorkflowFailure>> {
+  const completion = await runTaskCommand(dependencies, taskId, actor.id, async (context) => {
     const authorized = await authorizeWork(context, actor, taskId);
     if (!authorized.isSuccess) return authorized;
     const task = authorized.value;
@@ -226,8 +227,23 @@ export function completeTask(
       ...(task.startedAt ? {} : { startedAt: context.now }),
     });
     context.record({ taskId, eventType: 'TASK_COMPLETED', details: { code: task.code } });
+    if (task.code === 'PARTICIPATE_AND_RECORD_RESULT') {
+      context.record({ taskId, eventType: 'AUCTION_RESULT_EXPORT_REQUESTED' });
+    }
     await context.activateReadyTasks();
     await context.completeWorkflowIfFinished();
-    return succeed({ workflowId: context.workflow.id });
+    return succeed({ workflowId: context.workflow.id, exportResult: task.code === 'PARTICIPATE_AND_RECORD_RESULT' });
   });
+  if (!completion.isSuccess) return completion;
+  const { workflowId, exportResult } = completion.value;
+  if (!exportResult) return succeed({ workflowId });
+
+  try {
+    await exportAuctionResult(dependencies.database, taskId);
+  } catch {
+    await recordAuctionExportAttempt(dependencies.database, taskId, null);
+    return succeed({ workflowId, auctionExportPending: true });
+  }
+  await recordAuctionExportAttempt(dependencies.database, taskId, dependencies.clock.now());
+  return succeed({ workflowId });
 }
