@@ -3,6 +3,7 @@ import type { DatabaseExecutor } from '../../../platform/database/database.js';
 import { properties } from '../../../platform/database/schema/admin-new-sync.schema.js';
 import { users } from '../../../platform/database/schema/identity.schema.js';
 import {
+  auctionResults,
   taskDefinitions,
   taskDependencies,
   taskEvidenceSubmissions,
@@ -580,6 +581,21 @@ export async function upsertEvidence(
         updatedAt: evidence.submittedAt,
       },
     });
+}
+
+export async function upsertAuctionResult(
+  executor: DatabaseExecutor,
+  taskInstanceId: number,
+  form: Record<string, unknown>,
+): Promise<void> {
+  const fields = {
+    bidderCount: typeof form.bidderCount === 'number' ? form.bidderCount : null,
+    outcome: typeof form.outcome === 'string' ? form.outcome : null,
+    awardedAmountClp: typeof form.awardedAmountClp === 'number' ? form.awardedAmountClp : null,
+    notes: typeof form.notes === 'string' ? form.notes : null,
+  };
+  await executor.insert(auctionResults).values({ taskInstanceId, ...fields })
+    .onDuplicateKeyUpdate({ set: fields });
 }
 
 export async function findEvidenceOfWorkflow(

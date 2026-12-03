@@ -119,7 +119,7 @@ export function createWorkflowRouter(
   // Responde el detalle actualizado del workflow tras un comando exitoso.
   async function respond(
     response: Response,
-    outcome: Result<{ workflowId: number }, WorkflowFailure>,
+    outcome: Result<{ workflowId: number; auctionExportPending?: true }, WorkflowFailure>,
     successStatus = 200,
   ): Promise<void> {
     if (!outcome.isSuccess) {
@@ -132,7 +132,8 @@ export function createWorkflowRouter(
       response.status(successStatus).json({ workflow: { id: outcome.value.workflowId } });
       return;
     }
-    response.status(successStatus).json({ workflow: detail.value });
+    response.status(successStatus).json({ workflow: outcome.value.auctionExportPending
+      ? { ...detail.value, auctionExportPending: true } : detail.value });
   }
 
   router.post(

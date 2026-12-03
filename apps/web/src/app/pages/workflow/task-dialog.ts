@@ -135,7 +135,9 @@ export class TaskDialog implements OnInit {
       const updated = await action();
       this.workflow.set(updated);
       this.changed.emit(updated);
-      this.notice.set(successNotice);
+      this.notice.set(updated.auctionExportPending
+        ? 'Tarea completada. El envío del resultado a admin_new requiere revisión manual.'
+        : successNotice);
     } catch (error) {
       const problem = toApiProblem(error);
       this.errorMessage.set(problemMessage(problem));

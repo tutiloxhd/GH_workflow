@@ -1,6 +1,7 @@
 import type { RowDataPacket } from 'mysql2';
 import { processNotificationOutbox } from '../src/modules/notifications/application/notification-processor.js';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as auctionExport from '../src/modules/admin-new-sync/persistence/export-auction-result.js';
 import { startWorkflow } from '../src/modules/workflow/application/start-workflow.js';
 import { completeTask } from '../src/modules/workflow/application/task-commands.js';
 import {
@@ -482,7 +483,71 @@ describe('motor del workflow', () => {
       expect((await submitEvidenceAs(context, cast.cookies.bidder, taskId, {
         bidderCount: 0, outcome: 'DESERTED',
       })).body).toMatchObject({ code: 'INVALID_EVIDENCE', invalidFields: ['outcome'] });
+      const readResult = async () => {
+        const [rows] = await context.database.pool.query<RowDataPacket[]>(
+          'SELECT bidder_count, outcome, awarded_amount_clp, notes FROM auction_results WHERE task_instance_id = ?',
+          [taskId],
+        );
+        return rows;
+      };
+      expect(await readResult()).toEqual([]);
+      expect((await submitEvidenceAs(context, cast.cookies.bidder, taskId, {
+        bidderCount: 2, outcome: 'AWARDED', awardedAmountClp: 1000000, notes: 'Prueba',
+      })).status).toBe(200);
+      const awarded = await readResult();
+      expect(awarded).toMatchObject([{ bidder_count: 2, outcome: 'AWARDED', notes: 'Prueba' }]);
+      expect(Number(awarded[0]?.awarded_amount_clp)).toBe(1000000);
+      expect((await submitEvidenceAs(context, cast.cookies.bidder, taskId, {
+        bidderCount: 0, outcome: 'NOT_AWARDED',
+      })).status).toBe(200);
+      expect(await readResult()).toEqual([{
+        bidder_count: 0, outcome: 'NOT_AWARDED', awarded_amount_clp: null, notes: null,
+      }]);
     });
+  });
+
+  it.each([true, false])('intenta el volcado después del commit, con éxito = %s', async (isSuccessful) => {
+    const workflow = await startAndAssign();
+    for (const code of TASK_ORDER.slice(1, -1)) await completeByCode(workflow.id, code);
+    const taskId = taskOf(await getWorkflow(context, cast, workflow.id), 'PARTICIPATE_AND_RECORD_RESULT').id;
+    const exportResult = vi.spyOn(auctionExport, 'exportAuctionResult')
+      .mockImplementation(async (database, id) => {
+        const [rows] = await database.pool.execute<RowDataPacket[]>(
+          'SELECT status FROM task_instances WHERE id = ?', [id],
+        );
+        expect(rows[0]?.status).toBe('COMPLETED');
+        if (!isSuccessful) throw new Error('Fallo sintético');
+      });
+    const drain = async () => {
+      while (await processNotificationOutbox(workflowDeps(), 'auction-export-test')) {
+        // El outbox incluye también las tareas anteriores del mismo workflow.
+      }
+    };
+    try {
+      expect((await submitEvidenceAs(context, cast.cookies.bidder, taskId, {
+        bidderCount: 0, outcome: 'NOT_AWARDED',
+      })).status).toBe(200);
+      await drain();
+      expect(exportResult).not.toHaveBeenCalled();
+      const response = await completeAs(context, cast.cookies.bidder, taskId);
+      expect(response.status).toBe(200);
+      if (!isSuccessful) expect(response.body).toMatchObject({ workflow: { auctionExportPending: true } });
+      expect(exportResult).toHaveBeenCalledExactlyOnceWith(context.database, taskId);
+      context.clock.advanceMinutes(1);
+      await drain();
+      await drain();
+      expect(exportResult).toHaveBeenCalledTimes(1);
+      const [jobs] = await context.database.pool.execute<RowDataPacket[]>(
+        "SELECT attempts, processed_at FROM notification_outbox WHERE task_instance_id = ? AND event_type = 'AUCTION_RESULT_EXPORT_REQUESTED'",
+        [taskId],
+      );
+      expect(jobs).toHaveLength(1);
+      expect(jobs[0]?.attempts).toBe(1);
+      if (isSuccessful) expect(jobs[0]?.processed_at).toBeInstanceOf(Date);
+      else expect(jobs[0]?.processed_at).toBeNull();
+    } finally {
+      exportResult.mockRestore();
+    }
   });
 
   describe('listados', () => {

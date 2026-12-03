@@ -673,6 +673,10 @@ paths:
   /api/tasks/{taskId}/complete:
     post:
       operationId: completeTask
+      description: >
+        Al completar el paso de resultado se intenta el volcado después del commit. Si el envío
+        no se confirma, se devuelve HTTP 200 con workflow.auctionExportPending igual a true.
+        La tarea queda completada y el envío requiere revisión manual.
       summary: Completa la tarea y activa las que dependían de ella
       tags: [tasks]
       parameters: [{ $ref: '#/components/parameters/TaskId' }]

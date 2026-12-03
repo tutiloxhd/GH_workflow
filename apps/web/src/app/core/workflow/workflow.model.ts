@@ -71,6 +71,7 @@ export interface WorkflowParticipant {
 }
 
 export interface WorkflowDetail {
+  readonly auctionExportPending?: true;
   readonly id: number;
   readonly status: WorkflowStatus;
   readonly propertyId: number;
@@ -202,6 +203,7 @@ export const EVENT_LABELS: Readonly<Record<string, string>> = {
   TASK_DEADLINE_CHANGED: 'Plazo modificado',
   TASK_DUE_DATE_RECALCULATED: 'Vencimiento recalculado',
   TASK_DUE_SOON: 'Tarea por vencer',
+  AUCTION_RESULT_EXPORT_REQUESTED: 'Volcado del resultado de remate solicitado',
   TASK_OVERDUE: 'Tarea vencida',
 };
 
