@@ -1,10 +1,11 @@
--- Instalar mediante sql/procedures/install-auction-result-export.sql (MariaDB).
+-- MariaDB local. Ejecutar como DBA después de grant-auction-result-export.sql.
 -- Sustituir el identificador admin_new por el esquema externo del ambiente al instalar.
 -- Requiere ambos esquemas en la misma instancia y tablas InnoDB.
 -- Invocar por task_instance_id, después del commit y en una sesión sin transacción abierta.
+USE workflow;
 DELIMITER //
 CREATE OR REPLACE DEFINER = 'workflow_result_exporter'@'localhost'
-PROCEDURE export_auction_result(IN p_task_instance_id BIGINT UNSIGNED, IN p_fecha_alta DATE)
+PROCEDURE export_auction_result(IN p_task_instance_id BIGINT UNSIGNED)
 SQL SECURITY DEFINER
 MODIFIES SQL DATA
 BEGIN
@@ -48,22 +49,17 @@ BEGIN
 
   SELECT id_er INTO v_state_row FROM admin_new.estado_remate
    WHERE id_r = CAST(v_property_id AS CHAR) ORDER BY id_er DESC LIMIT 1 FOR UPDATE;
-  IF v_state_row IS NULL THEN
-    IF p_fecha_alta IS NULL THEN
-      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Se requiere fecha para crear estado_remate';
-    END IF;
-    INSERT INTO admin_new.estado_remate (id_r, fecha, estado, monto, motivo, postores)
-    VALUES (CAST(v_property_id AS CHAR), p_fecha_alta, IF(v_outcome = 'AWARDED', 'si', 'no'),
-            v_amount, v_notes, v_bidders);
-  ELSE
+  IF v_state_row IS NOT NULL THEN
     UPDATE admin_new.estado_remate
        SET estado = IF(v_outcome = 'AWARDED', 'si', 'no'),
            monto = v_amount, motivo = v_notes, postores = v_bidders
      WHERE id_er = v_state_row;
+    UPDATE admin_new.propiedad
+       SET id_clasif = IF(v_outcome = 'AWARDED', 6, 9)
+     WHERE id_propiedad = v_property_id;
   END IF;
-  UPDATE admin_new.propiedad
-     SET id_clasif = IF(v_outcome = 'AWARDED', 6, 9)
-   WHERE id_propiedad = v_property_id;
   COMMIT;
 END//
 DELIMITER ;
+GRANT EXECUTE ON PROCEDURE workflow.export_auction_result TO 'workflow_result_exporter'@'localhost';
+GRANT EXECUTE ON PROCEDURE workflow.export_auction_result TO 'workflow_app'@'localhost';
