@@ -147,6 +147,10 @@ Se versiona con cada conjunto de reglas. Valores por defecto:
   `reset-workflow-instances.sql` borran también las tablas nuevas.
 - [workflow_mvp.sql](../sql/workflow_mvp.sql) regenerado: estructura, migraciones 0000–0020,
   roles, plantilla v1 y los 4 usuarios demo. Sin usuarios sincronizados ni propiedades.
+- [sql-nacho/](../sql-nacho/README.md): copia de referencia de todos los SQL que esta rama creó o
+  modificó (migraciones 0019 y 0020 con su metadata, seeds 0010 y 0011, scripts de limpieza y
+  `workflow_mvp.sql`). **Solo sirve para ubicar el trabajo: no se ejecuta.** La fuente de
+  verdad sigue siendo `sql/`, porque el migrador y las pruebas leen desde allí.
 
 ### 4.2 Backend (`apps/api`)
 
@@ -277,13 +281,174 @@ Pendiente:
 - Commits y PR: los hace el usuario. Al revisar, separar los cambios de formato que dejó una
   pasada de Prettier dentro de archivos ya editados.
 
-## 9. Cómo retomar
+## 9. Cómo retomar: levantar y migrar en local
 
-1. `git status` y leer los ADR 0017 y 0018.
-2. Completar `apps/api/.env` (ver `.env.example`). Con modo prueba, `WHATSAPP_TEST_RECIPIENT`
-   es obligatorio.
-3. `npm run dev` desde la raíz (API, web, sincronizador, worker y scheduler). Usuarios demo en
-   [LEVANTAR-PROYECTO.md](../LEVANTAR-PROYECTO.md).
-4. Una base nueva: migraciones (`npm run db:migrate`) + seeds `0001` y `0011`, o cargar
-   `sql/workflow_mvp.sql` en una base vacía.
-5. Pruebas del API desde PowerShell: `npm test`.
+La guía general [LEVANTAR-PROYECTO.md](../LEVANTAR-PROYECTO.md) ya está actualizada con todo
+esto (secciones 3.2, 3.4, 4 y 8). Requisitos y creación de las bases: sus secciones 1, 3.1, 4 y 5 (Node ≥ 22.22.3, MySQL 8 o MariaDB, bases
+`workflow` y `workflow_test`, `npm install` en `apps/api` y `apps/web`). Lo que cambia con esta
+rama está abajo.
+
+### 9.1 Configurar `apps/api/.env`
+
+Partir de `.env.example`. Además de las variables de base y `admin_new`, esta rama agrega seis
+variables, todas del canal WhatsApp (ADR 0017). Se validan en
+[env.ts](../apps/api/src/config/env.ts) al arrancar cualquier proceso, incluida la migración.
+
+**Credenciales de UltraMsg**
+
+| Variable | Formato | Para qué |
+|---|---|---|
+| `ULTRAMSG_INSTANCE_ID` | Dígitos, con o sin el prefijo `instance` (`1234` o `instance1234`) | Identifica la instancia: una sesión de WhatsApp Web vinculada a un número |
+| `ULTRAMSG_TOKEN` | 8 a 100 caracteres alfanuméricos | Autoriza las llamadas a la API de UltraMsg |
+
+- **Van juntas:** si se pone una sin la otra, la configuración falla.
+- **Sin ninguna de las dos,** el canal WhatsApp queda apagado: nada se envía por WhatsApp y el
+  resto de las notificaciones (app y push) sigue funcionando. Es lo normal para quien no
+  trabaja en este canal.
+- **Son secretas:** van solo en `.env`, que no se versiona, y nunca aparecen en los logs.
+
+**Modo prueba**
+
+| Variable | Valores | Por defecto |
+|---|---|---|
+| `WHATSAPP_TEST_MODE` | `true`/`false` o `1`/`0` | `true` |
+| `WHATSAPP_TEST_RECIPIENT` | Solo dígitos con código de país, 8 a 15 (ej. `56912345678`, sin `+` ni espacios) | — |
+
+- **Con el modo prueba activo,** todos los mensajes van a `WHATSAPP_TEST_RECIPIENT`, sin
+  importar a quién estaban dirigidos.
+- **Cada mensaje lleva un prefijo** con el destino real enmascarado:
+  `[PRUEBA → destino original: 5697****919]`. Así se ve a quién habría llegado.
+- **Viene activo por defecto** para que en desarrollo nunca se escriba a gestores o postores
+  reales. Desactivarlo (`false`) es una decisión explícita, solo en el ambiente que deba enviar
+  de verdad.
+- **Si hay credenciales y el modo prueba está activo,** el número de prueba es obligatorio. Sin
+  él no arranca ningún proceso.
+
+**Ritmo de envío**
+
+| Variable | Por defecto | Mínimo |
+|---|---|---|
+| `WHATSAPP_SEND_INTERVAL_MIN_MS` | `3000` (3 s) | `1000` |
+| `WHATSAPP_SEND_INTERVAL_MAX_MS` | `5000` (5 s) | `1000` y ≥ el mínimo |
+
+- **El worker envía de a un mensaje** y antes de cada uno espera un tiempo aleatorio entre ambos
+  valores.
+- **Sirve para no parecer un bot:** UltraMsg usa WhatsApp Web y Meta podría bloquear el número
+  si recibe ráfagas.
+- **Son opcionales:** si se omiten, quedan los valores por defecto. Si el máximo es menor que
+  el mínimo, la configuración falla.
+
+**Ejemplos**
+
+Desarrollo, sin WhatsApp: no agregar ninguna.
+
+Desarrollo, probando WhatsApp:
+
+```
+ULTRAMSG_INSTANCE_ID=<id de la instancia>
+ULTRAMSG_TOKEN=<token>
+WHATSAPP_TEST_MODE=true
+WHATSAPP_TEST_RECIPIENT=<tu número, ej. 56912345678>
+```
+
+Producción, con envíos reales:
+
+```
+ULTRAMSG_INSTANCE_ID=<id>
+ULTRAMSG_TOKEN=<token>
+WHATSAPP_TEST_MODE=false
+```
+
+Aparte de estas variables, se necesitan dos cosas para que un WhatsApp llegue:
+
+- **La persona tiene su número registrado** en **Usuarios › WhatsApp** o en **Mi perfil**. Si no,
+  el mensaje queda `CANCELLED` con `MISSING_PHONE`.
+- **La sesión de UltraMsg está conectada** (`authenticated`). Mientras no lo esté, el worker
+  pospone los envíos (§7).
+
+El `.env` nunca se versiona y no se comparten credenciales por el repositorio.
+
+### 9.2 Opción A: base nueva desde la foto
+
+En una base `workflow` **vacía** (el archivo borra y recrea tablas):
+
+```bash
+mysql --default-character-set=utf8mb4 -u <usuario> -p workflow -e "source sql/workflow_mvp.sql"
+```
+
+Queda con las migraciones 0000–0020 registradas, roles, plantilla v1 activa, reglas y los 4
+usuarios demo. Contraseñas en la sección 3.3 de LEVANTAR-PROYECTO.md.
+
+### 9.3 Opción B: base nueva desde migraciones y seeds
+
+```bash
+cd apps/api
+npm run db:migrate
+mysql --default-character-set=utf8mb4 -u <usuario> -p workflow -e "source ../../sql/seeds/0001_roles.sql"
+mysql --default-character-set=utf8mb4 -u <usuario> -p workflow -e "source ../../sql/seeds/0011_workflow_template_remate_v1.sql"
+```
+
+Después, el primer administrador:
+
+```bash
+ADMIN_INITIAL_PASSWORD='<contraseña>' npm run users:create-admin -- --email <email> --name "<nombre>"
+```
+
+En PowerShell: `$env:ADMIN_INITIAL_PASSWORD='<contraseña>'; npm run users:create-admin -- …` y
+luego `Remove-Item Env:ADMIN_INITIAL_PASSWORD`.
+
+No ejecutar los seeds `0002` ni `0004`–`0010`: son históricos.
+
+### 9.4 Opción C: actualizar una base local de antes de esta rama
+
+Para quien ya tiene `workflow` con las plantillas v1–v3 y workflows. **Destructivo**: borra
+workflows, tareas, historial, evidencias, notificaciones y plantillas. Conserva propiedades,
+usuarios, roles y feriados.
+
+1. Detener API, worker, scheduler y sincronizador (Ctrl+C en `npm run dev`).
+2. Respaldar y verificar el respaldo:
+   `mysqldump --single-transaction --routines -u <usuario> -p workflow > respaldo-workflow.sql`
+   (en PowerShell, `--result-file=respaldo-workflow.sql` en lugar de `>`).
+3. Aplicar las migraciones pendientes: `cd apps/api && npm run db:migrate`. Si la 0019 había
+   quedado a medias por `DROP CONSTRAINT IF EXISTS`, revisar la base antes de seguir: el
+   migrador intentará aplicarla de nuevo.
+4. Limpiar con el cliente `mysql` (sin `--force`; requiere permiso para crear procedimientos):
+   `mysql --default-character-set=utf8mb4 -u <usuario> -p workflow -e "source ../../sql/diagnostics/reset-workflow-data.sql"`
+5. Sembrar `0001_roles.sql` y `0011_workflow_template_remate_v1.sql` como en la opción B. La
+   consulta final del seed debe mostrar `version 1, is_active 1, task_count 12,
+   dependency_count 11, rule_count 19, settings_count 1`.
+6. Volver a levantar todo. La sincronización recrea los workflows de las propiedades aceptadas
+   con remate de hoy o futuro.
+
+Si `workflow_test` arrastra plantillas viejas, las pruebas fallan con códigos de la v3
+(`LEGAL_REVIEW`, `PREPARE_SUBMISSION_FORM`). Se corrige con los pasos 4 y 5 sobre
+`workflow_test`. Las migraciones de `workflow_test` las aplica el propio harness.
+
+### 9.5 Levantar y comprobar
+
+```bash
+npm run dev      # desde la raíz: API, web, sincronizador, worker y scheduler
+```
+
+- Abrir http://localhost:4200 e ingresar con un usuario demo.
+- En el log del worker debe aparecer `notifications.worker_started` con `isWhatsappEnabled` y
+  `isWhatsappTestMode`.
+- Si el worker registra `whatsapp.instance_not_ready`, la sesión de UltraMsg no está conectada
+  (§7). Los mensajes quedan pendientes en `whatsapp_messages` hasta que se conecte.
+- Prueba de envío real, solo con autorización: `npm run whatsapp:send-test` en `apps/api`. No
+  envía si la sesión no está `authenticated`.
+- Para que una persona reciba WhatsApp debe tener número en **Usuarios › WhatsApp** o en
+  **Mi perfil**. Sin número, sus mensajes quedan `CANCELLED` con `MISSING_PHONE`.
+- Gestor y postor deben ser de la región de la propiedad (salvo el postor en remates por
+  videollamada). Si no, la asignación responde `INVALID_PARTICIPANT`.
+
+### 9.6 Pruebas
+
+Desde **PowerShell** (bajo Bash, vitest falla de forma espuria):
+
+```powershell
+cd apps/api; npm run typecheck; npx eslint .; npm test; npm run build
+cd ../web;   npm run build; npm test -- --watch=false
+```
+
+Resultado esperado al cierre de esta rama: API 264/264 y web 51/51.
