@@ -155,6 +155,38 @@
             [rule]="task"
             (ruleChange)="setDeadline(task, $event)"
           />
+          <fieldset class="alerts-section wide">
+            <legend>Alertas</legend>
+            <p class="field-hint">
+              La alerta avisa al titular en la app. El escalamiento avisa a los administradores en
+              la app y por WhatsApp. Ambos se calculan al activarse la tarea.
+            </p>
+            <app-schedule-rule-editor
+              legend="Alerta al titular"
+              summaryPrefix="Alerta"
+              inactiveText="Sin alerta: solo se avisa al activarse y al vencer."
+              [references]="catalog()?.dueReferences ?? []"
+              [rule]="task.alert"
+              (ruleChange)="setSchedule(task, 'alert', $event)"
+            />
+            <app-schedule-rule-editor
+              legend="Escalamiento a administración"
+              summaryPrefix="Escala"
+              inactiveText="Sin escalamiento."
+              [references]="catalog()?.dueReferences ?? []"
+              [rule]="task.escalation"
+              (ruleChange)="setSchedule(task, 'escalation', $event)"
+            />
+            <label class="evidence-toggle">
+              <input
+                type="checkbox"
+                [name]="'sos-' + task.key"
+                [(ngModel)]="task.allowsSos"
+                (ngModelChange)="touch()"
+              />
+              Permite SOS: el titular puede informar un problema que escala de inmediato
+            </label>
+          </fieldset>
           <app-evidence-form-builder
             class="wide"
             [idPrefix]="'form-' + task.key"

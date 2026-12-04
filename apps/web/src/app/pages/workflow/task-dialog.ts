@@ -30,6 +30,8 @@ import { ParticipantsForm } from './participants-form';
 // La tarea «Asignar gestor y postor» se trabaja asignando participantes, no con evidencia.
 const ASSIGN_PARTICIPANTS_TASK_CODE = 'ASSIGN_MANAGER_AND_BIDDER';
 
+const MAX_SOS_REASON_LENGTH = 1000;
+
 // Detalle de una tarea con sus acciones: en curso, evidencia y completar.
 @Component({
   selector: 'app-task-dialog',
@@ -58,6 +60,9 @@ export class TaskDialog implements OnInit {
   protected readonly notice = signal<string | null>(null);
   protected readonly invalidEvidenceFields = signal<readonly string[]>([]);
   protected readonly isConfirmingCompletion = signal(false);
+  protected readonly isWritingSos = signal(false);
+  protected readonly sosReason = signal('');
+  protected readonly maxSosLength = MAX_SOS_REASON_LENGTH;
 
   protected readonly statusLabels = TASK_STATUS_LABELS;
   protected readonly statusTones = TASK_STATUS_TONES;
@@ -114,6 +119,32 @@ export class TaskDialog implements OnInit {
       );
     return !hasPrimary('MANAGER') || !hasPrimary('BIDDER');
   });
+
+  // Solo el titular o el suplente informan un SOS (la API lo vuelve a validar).
+  protected readonly canRaiseSos = computed(
+    () =>
+      this.task()?.allowsSos === true &&
+      this.canWork() &&
+      (this.relation() === 'ASSIGNEE' || this.relation() === 'BACKUP'),
+  );
+
+  // Opción guardada que suspende el workflow al completar (p. ej. «No participa», ADR 0018).
+  protected readonly suspendingChoice = computed(() => {
+    const task = this.task();
+    const data = task?.evidence?.formData;
+    if (!task?.evidenceForm || !data) return null;
+    for (const field of task.evidenceForm.fields) {
+      const option = field.options?.find(
+        (candidate) => candidate.value === data[field.name] && candidate.effect === 'SUSPEND_WORKFLOW',
+      );
+      if (option) return option.label;
+    }
+    return null;
+  });
+
+  protected documentUrl(documentKey: string): string {
+    return this.api.documentUrl(this.taskId(), documentKey);
+  }
 
   ngOnInit(): void {
     void this.load();
@@ -204,6 +235,26 @@ export class TaskDialog implements OnInit {
 
   protected async completeTask(): Promise<void> {
     this.isConfirmingCompletion.set(false);
-    await this.run(() => this.api.completeTask(this.taskId()), 'Tarea completada.');
+    const suspends = this.suspendingChoice() !== null;
+    await this.run(
+      () => this.api.completeTask(this.taskId()),
+      suspends ? 'Tarea completada. El workflow quedó suspendido.' : 'Tarea completada.',
+    );
+  }
+
+  protected async raiseSos(): Promise<void> {
+    const reason = this.sosReason().trim();
+    if (!reason) {
+      this.errorMessage.set('Describe el problema antes de enviar el SOS.');
+      return;
+    }
+    await this.run(
+      () => this.api.raiseSos(this.taskId(), reason),
+      'SOS enviado: se avisó a administración.',
+    );
+    if (!this.errorMessage()) {
+      this.isWritingSos.set(false);
+      this.sosReason.set('');
+    }
   }
 }

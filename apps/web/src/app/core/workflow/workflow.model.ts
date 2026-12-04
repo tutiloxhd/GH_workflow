@@ -11,7 +11,26 @@ export type DueReference =
   | 'AUCTION_AT'
   | 'GUARANTEE_PAYMENT_AT'
   | 'GUARANTEE_RETURN_AT'
-  | 'BALANCE_PAYMENT_AT';
+  | 'BALANCE_PAYMENT_AT'
+  | 'GUARANTEE_WINDOW_START'
+  | 'GUARANTEE_WINDOW_END'
+  | 'AUCTION_DAY';
+
+// Efecto de elegir una opción de lista al completar la tarea (ADR 0018).
+export type ChoiceOptionEffect = 'SUSPEND_WORKFLOW';
+
+export interface ChoiceOption {
+  readonly value: string;
+  readonly label: string;
+  readonly effect?: ChoiceOptionEffect;
+}
+
+// Documento que la tarea ofrece para descargar (por ahora, un Word en blanco).
+export interface TaskDocument {
+  readonly key: string;
+  readonly label: string;
+  readonly filename: string;
+}
 
 export interface PersonRef {
   readonly id: number;
@@ -25,7 +44,7 @@ export interface EvidenceField {
   readonly label: string;
   readonly type: EvidenceFieldType;
   readonly isRequired: boolean;
-  readonly options?: readonly { readonly value: string; readonly label: string }[];
+  readonly options?: readonly ChoiceOption[];
 }
 
 export interface EvidenceForm {
@@ -56,6 +75,11 @@ export interface WorkflowTask {
   readonly deadline: DeadlineRule;
   readonly dueAt: string | null;
   readonly isOverdue: boolean;
+  // Aviso al titular y escalamiento a ADMIN, calculados al activar la tarea.
+  readonly alertAt: string | null;
+  readonly escalationAt: string | null;
+  readonly allowsSos: boolean;
+  readonly documents: readonly TaskDocument[];
   readonly activatedAt: string | null;
   readonly completedAt: string | null;
   readonly requiresEvidence: boolean;
@@ -179,6 +203,9 @@ export const DUE_REFERENCE_LABELS: Readonly<Record<DueReference, string>> = {
   GUARANTEE_PAYMENT_AT: 'Desde el pago de la garantía',
   GUARANTEE_RETURN_AT: 'Desde la devolución de la garantía',
   BALANCE_PAYMENT_AT: 'Desde el pago del saldo',
+  GUARANTEE_WINDOW_START: 'Desde la apertura de la garantía',
+  GUARANTEE_WINDOW_END: 'Desde el cierre de la garantía',
+  AUCTION_DAY: 'Desde el inicio del día del remate',
 };
 
 export const EVENT_LABELS: Readonly<Record<string, string>> = {
@@ -203,6 +230,10 @@ export const EVENT_LABELS: Readonly<Record<string, string>> = {
   TASK_DUE_DATE_RECALCULATED: 'Vencimiento recalculado',
   TASK_DUE_SOON: 'Tarea por vencer',
   TASK_OVERDUE: 'Tarea vencida',
+  TASK_ESCALATED: 'Tarea escalada',
+  TASK_SOS_RAISED: 'SOS informado',
+  PARTICIPATION_DECLINED: 'Se decidió no participar',
+  PARTICIPANT_UNASSIGNED: 'Participante reemplazado',
 };
 
 // Clase CSS de la etiqueta de estado (colores de la maqueta; ver styles.css).

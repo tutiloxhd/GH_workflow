@@ -1,11 +1,17 @@
 import { ChangeDetectionStrategy, Component, inject, signal, type OnInit } from '@angular/core';
 import { problemMessage, toApiProblem } from '../../core/api/api-problem';
 import { AuthService } from '../../core/auth/auth.service';
-import { ROLE_LABELS, STATUS_LABELS, type User } from '../../core/users/user.model';
+import {
+  formatWhatsappPhone,
+  ROLE_LABELS,
+  STATUS_LABELS,
+  type User,
+} from '../../core/users/user.model';
 import { UsersApiService } from '../../core/users/users-api.service';
 import { Icon } from '../../shared/icon/icon';
 import { ConfirmStatusDialog } from './confirm-status-dialog';
 import { CreateUserDialog } from './create-user-dialog';
+import { EditContactDialog } from './edit-contact-dialog';
 import { EditRolesDialog } from './edit-roles-dialog';
 
 const PAGE_SIZE = 50;
@@ -13,7 +19,7 @@ const SEARCH_DEBOUNCE_MS = 300;
 
 @Component({
   selector: 'app-users-page',
-  imports: [Icon, CreateUserDialog, EditRolesDialog, ConfirmStatusDialog],
+  imports: [Icon, CreateUserDialog, EditRolesDialog, EditContactDialog, ConfirmStatusDialog],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './users-page.html',
   styleUrl: './users-page.css',
@@ -24,6 +30,7 @@ export class UsersPage implements OnInit {
 
   protected readonly roleLabels = ROLE_LABELS;
   protected readonly statusLabels = STATUS_LABELS;
+  protected readonly formatWhatsappPhone = formatWhatsappPhone;
   protected readonly users = signal<readonly User[]>([]);
   protected readonly total = signal(0);
   protected readonly search = signal('');
@@ -33,6 +40,7 @@ export class UsersPage implements OnInit {
 
   protected readonly isCreating = signal(false);
   protected readonly userEditingRoles = signal<User | null>(null);
+  protected readonly userEditingContact = signal<User | null>(null);
   protected readonly userChangingStatus = signal<User | null>(null);
 
   private readonly ownId = inject(AuthService).currentUser()?.id;

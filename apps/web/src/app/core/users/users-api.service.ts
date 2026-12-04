@@ -15,6 +15,7 @@ export interface NewUser {
   readonly email: string;
   readonly password: string;
   readonly roles: readonly RoleCode[];
+  readonly whatsappPhone?: string | null;
 }
 
 const USERS_URL = '/api/users';
@@ -43,6 +44,14 @@ export class UsersApiService {
   async replaceRoles(userId: number, roles: readonly RoleCode[]): Promise<User> {
     const { user } = await firstValueFrom(
       this.http.put<UserEnvelope>(`${USERS_URL}/${userId}/roles`, { roles }),
+    );
+    return user;
+  }
+
+  // Registra o borra (null o vacío) el número de WhatsApp; la API lo normaliza.
+  async updateContact(userId: number, whatsappPhone: string | null): Promise<User> {
+    const { user } = await firstValueFrom(
+      this.http.patch<UserEnvelope>(`${USERS_URL}/${userId}/contact`, { whatsappPhone }),
     );
     return user;
   }

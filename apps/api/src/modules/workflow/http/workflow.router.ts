@@ -1,11 +1,12 @@
 import { Router, raw, type Request, type Response } from 'express';
+import { renderTaskDocument } from '../application/task-documents.js';
 import { z, type ZodType } from 'zod';
 import { sendProblem, sendValidationProblem } from '../../../platform/http/problem-details.js';
 import type { Result } from '../../../platform/result.js';
 import type { IdentityDependencies } from '../../identity/application/identity-dependencies.js';
 import { getCurrentUser, requireRole, requireSession } from '../../identity/http/authorization.js';
 import { startWorkflow } from '../application/start-workflow.js';
-import { completeTask, startTask, submitTaskEvidence, uploadTaskEvidencePhoto, removeTaskEvidencePhoto } from '../application/task-commands.js';
+import { completeTask, raiseTaskSos, startTask, submitTaskEvidence, uploadTaskEvidencePhoto, removeTaskEvidencePhoto } from '../application/task-commands.js';
 import { findEvidencePhoto, findWorkflowIdOfTask } from '../persistence/workflow-repository.js';
 import { MAX_EVIDENCE_PHOTO_BYTES } from '../domain/evidence-photos.js';
 import {
@@ -37,6 +38,10 @@ const propertyParams = z.strictObject({ propertyId: positiveId });
 const workflowParams = z.strictObject({ workflowId: positiveId });
 const taskParams = z.strictObject({ taskId: positiveId });
 const photoParams = z.strictObject({ taskId: positiveId, photoId: positiveId });
+const documentParams = z.strictObject({
+  taskId: positiveId,
+  documentKey: z.string().regex(/^[A-Z_]{1,60}$/),
+});
 // Instante con zona explícita (p. ej. 2026-12-07T10:00:00-03:00); se guarda en UTC.
 const instant = z.iso.datetime({ offset: true }).transform((value) => new Date(value));
 const reason = z.string().trim().min(1).max(1000);
@@ -65,6 +70,7 @@ const participantsBody = z.strictObject({
 const suspendBody = z.strictObject({ reason, newAuctionAt: instant.optional() });
 const resumeBody = z.strictObject({ newAuctionAt: instant.optional(), reason: reason.optional() });
 const cancelBody = z.strictObject({ reason });
+const sosBody = z.strictObject({ reason });
 const MAX_PAGE_SIZE = 100;
 const DEFAULT_PAGE_SIZE = 50;
 const pageFields = {
@@ -305,6 +311,33 @@ export function createWorkflowRouter(
     response.set({ 'Content-Type': photo.mimeType, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store' }).send(photo.bytes);
   });
 
+  // Documento de la tarea (ADR 0017). Lo ve quien puede ver el workflow.
+  router.get('/tasks/:taskId/documents/:documentKey', async (request, response) => {
+    const params = parse(documentParams, request.params, response);
+    if (!params) return;
+    const workflowId = await findWorkflowIdOfTask(workflow.database.db, params.taskId);
+    const detail = await getWorkflowDetail(workflow, actorOf(response), workflowId ?? 0);
+    if (!detail.isSuccess) {
+      sendProblem(response, WORKFLOW_PROBLEMS[detail.failure]);
+      return;
+    }
+    const task = detail.value.tasks.find((candidate) => candidate.id === params.taskId);
+    const isTaskDocument = task?.documents.some((document) => document.key === params.documentKey);
+    const document = isTaskDocument ? renderTaskDocument(params.documentKey) : null;
+    if (!document) {
+      sendProblem(response, WORKFLOW_PROBLEMS.TASK_NOT_FOUND);
+      return;
+    }
+    response
+      .set({
+        'Content-Type': document.mimeType,
+        'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(document.filename)}`,
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'private, no-store',
+      })
+      .send(document.bytes);
+  });
+
   router.delete('/tasks/:taskId/evidence/photos/:photoId', async (request, response) => {
     const params = parse(photoParams, request.params, response);
     if (!params) return;
@@ -315,6 +348,16 @@ export function createWorkflowRouter(
     const params = parse(taskParams, request.params, response);
     if (!params) return;
     await respond(response, await completeTask(workflow, actorOf(response), params.taskId));
+  });
+
+  router.post('/tasks/:taskId/sos', async (request, response) => {
+    const params = parse(taskParams, request.params, response);
+    const body = params && parse(sosBody, request.body, response);
+    if (!params || !body) return;
+    await respond(
+      response,
+      await raiseTaskSos(workflow, actorOf(response), params.taskId, body.reason),
+    );
   });
 
   router.put('/tasks/:taskId/deadline', async (request, response) => {

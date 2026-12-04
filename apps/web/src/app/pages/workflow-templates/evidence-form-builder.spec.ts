@@ -20,6 +20,18 @@ describe('parseOptions', () => {
       { value: 'NUEVA_OPCION', label: 'Nueva opción' },
     ]);
   });
+
+  it('conserva el efecto «suspende el workflow» al reescribir las opciones', () => {
+    expect(
+      parseOptions('Participa\nNo participa', [
+        { value: 'PARTICIPATE', label: 'Participa' },
+        { value: 'DO_NOT_PARTICIPATE', label: 'No participa', effect: 'SUSPEND_WORKFLOW' },
+      ]),
+    ).toEqual([
+      { value: 'PARTICIPATE', label: 'Participa' },
+      { value: 'DO_NOT_PARTICIPATE', label: 'No participa', effect: 'SUSPEND_WORKFLOW' },
+    ]);
+  });
 });
 
 @Component({

@@ -1,7 +1,10 @@
 import { HttpClient } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
-import type { NotificationRule, NotificationRuleSet } from './notification-rules.model';
+import type {
+  NotificationRuleSet,
+  NotificationRuleSetChanges,
+} from './notification-rules.model';
 
 @Injectable({ providedIn: 'root' })
 export class NotificationRulesApiService {
@@ -15,13 +18,14 @@ export class NotificationRulesApiService {
   }
   async publish(
     ruleSetId: number,
-    rules: readonly NotificationRule[],
+    changes: NotificationRuleSetChanges,
   ): Promise<NotificationRuleSet> {
     return (
       await firstValueFrom(
-        this.http.put<{ ruleSet: NotificationRuleSet }>(`/api/notification-rules/${ruleSetId}`, {
-          rules,
-        }),
+        this.http.put<{ ruleSet: NotificationRuleSet }>(
+          `/api/notification-rules/${String(ruleSetId)}`,
+          changes,
+        ),
       )
     ).ruleSet;
   }

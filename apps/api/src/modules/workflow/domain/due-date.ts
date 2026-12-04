@@ -8,6 +8,11 @@ export const DUE_REFERENCES = [
   'GUARANTEE_PAYMENT_AT',
   'GUARANTEE_RETURN_AT',
   'BALANCE_PAYMENT_AT',
+  // Día de pago de garantía a la hora de apertura y de cierre del tribunal (ADR 0018).
+  'GUARANTEE_WINDOW_START',
+  'GUARANTEE_WINDOW_END',
+  // 00:00 en Santiago del día del remate: base para horas fijas de ese día (p. ej., 09:00).
+  'AUCTION_DAY',
 ] as const;
 export type DueReference = (typeof DUE_REFERENCES)[number];
 
@@ -26,6 +31,9 @@ export interface BusinessDates {
   readonly guaranteePaymentAt: Date | null;
   readonly guaranteeReturnAt: Date | null;
   readonly balancePaymentAt: Date | null;
+  // Horario del tribunal para recibir la garantía, «HH:MM:SS» en hora de Santiago.
+  readonly guaranteeWindowStart: string | null;
+  readonly guaranteeWindowEnd: string | null;
 }
 
 const MILLISECONDS_PER_MINUTE = 60_000;
@@ -138,11 +146,7 @@ export function isBusinessDay(dayKey: string, holidays: ReadonlySet<string>): bo
 
 // Avanza (o retrocede, si `days` es negativo) la cantidad de días hábiles indicada, conservando la
 // hora local. Con 0 días la fecha no se mueve aunque caiga en un día inhábil.
-export function addBusinessDays(
-  instant: Date,
-  days: number,
-  holidays: ReadonlySet<string>,
-): Date {
+export function addBusinessDays(instant: Date, days: number, holidays: ReadonlySet<string>): Date {
   const step = Math.sign(days);
   let remaining = Math.abs(days);
   let shifted = instant;
@@ -165,13 +169,58 @@ export function applyDeadlineRule(
   return new Date(shifted.getTime() + rule.dueOffsetMinutes * MILLISECONDS_PER_MINUTE);
 }
 
-const BUSINESS_DATE_BY_REFERENCE: Readonly<
-  Record<Exclude<DueReference, 'TASK_ACTIVATED_AT'>, keyof BusinessDates>
+const TIME_OF_DAY_PATTERN = /^(\d{2}):(\d{2})(?::\d{2})?$/;
+
+// Hora de pared «HH:MM[:SS]» del día local de `instant`, en Santiago.
+function atLocalTimeOfDay(instant: Date, timeOfDay: string | null): Date | null {
+  const match = timeOfDay ? TIME_OF_DAY_PATTERN.exec(timeOfDay) : null;
+  if (!match) return null;
+  const { year, month, day } = toLocal(instant);
+  return businessLocalToInstant(
+    { year, month, day },
+    { hour: Number(match[1]), minute: Number(match[2]) },
+  );
+}
+
+// Minutos transcurridos desde las 00:00 de Santiago en `instant`.
+export function businessMinuteOfDay(instant: Date): number {
+  const { hour, minute } = toLocal(instant);
+  return hour * 60 + minute;
+}
+
+// Instante a `minuteOfDay` minutos de pared del día local de `instant` desplazado `dayOffset`
+// días (p. ej., 15:00 del día anterior al remate). Respeta los cambios de horario.
+export function atBusinessMinuteOfDay(instant: Date, dayOffset: number, minuteOfDay: number): Date {
+  const shifted = addBusinessCalendarDays(startOfBusinessDay(instant), dayOffset);
+  const { year, month, day } = toLocal(shifted);
+  return businessLocalToInstant(
+    { year, month, day },
+    { hour: Math.floor(minuteOfDay / 60), minute: minuteOfDay % 60 },
+  );
+}
+
+// 00:00 en Santiago del día local de `instant`.
+export function startOfBusinessDay(instant: Date): Date {
+  const { year, month, day } = toLocal(instant);
+  return businessLocalToInstant({ year, month, day });
+}
+
+type BusinessReference = Exclude<DueReference, 'TASK_ACTIVATED_AT'>;
+
+const REFERENCE_INSTANT: Readonly<
+  Record<BusinessReference, (dates: BusinessDates) => Date | null>
 > = {
-  AUCTION_AT: 'auctionAt',
-  GUARANTEE_PAYMENT_AT: 'guaranteePaymentAt',
-  GUARANTEE_RETURN_AT: 'guaranteeReturnAt',
-  BALANCE_PAYMENT_AT: 'balancePaymentAt',
+  AUCTION_AT: (dates) => dates.auctionAt,
+  GUARANTEE_PAYMENT_AT: (dates) => dates.guaranteePaymentAt,
+  GUARANTEE_RETURN_AT: (dates) => dates.guaranteeReturnAt,
+  BALANCE_PAYMENT_AT: (dates) => dates.balancePaymentAt,
+  GUARANTEE_WINDOW_START: (dates) =>
+    dates.guaranteePaymentAt &&
+    atLocalTimeOfDay(dates.guaranteePaymentAt, dates.guaranteeWindowStart),
+  GUARANTEE_WINDOW_END: (dates) =>
+    dates.guaranteePaymentAt &&
+    atLocalTimeOfDay(dates.guaranteePaymentAt, dates.guaranteeWindowEnd),
+  AUCTION_DAY: (dates) => dates.auctionAt && startOfBusinessDay(dates.auctionAt),
 };
 
 export interface ComputedDeadline {
@@ -191,11 +240,65 @@ export function computeDeadline(
   const referenceAt =
     rule.dueReference === 'TASK_ACTIVATED_AT'
       ? clockStart
-      : businessDates[BUSINESS_DATE_BY_REFERENCE[rule.dueReference]];
+      : REFERENCE_INSTANT[rule.dueReference](businessDates);
   // Sin fecha de referencia la tarea queda sin vencimiento: no se inventa una fecha.
   if (!referenceAt) return { dueReferenceAt: null, dueAt: null };
   return { dueReferenceAt: referenceAt, dueAt: applyDeadlineRule(referenceAt, rule, calendar) };
 }
 
+// Momento de un aviso de la tarea (alerta o escalamiento, ADR 0018): referencia + minutos.
+export interface ScheduleRule {
+  readonly reference: DueReference;
+  readonly offsetMinutes: number;
+}
+
+export const computeScheduleInstant = (
+  rule: ScheduleRule,
+  clockStart: Date,
+  businessDates: BusinessDates,
+): Date | null =>
+  computeDeadline(
+    { dueReference: rule.reference, dueOffsetDays: 0, dueOffsetMinutes: rule.offsetMinutes },
+    clockStart,
+    businessDates,
+  ).dueAt;
+
 export const isOverdue = (dueAt: Date | null, now: Date): boolean =>
   dueAt !== null && dueAt.getTime() < now.getTime();
+
+// Configuración de avisos de una tarea, copiada de la plantilla a cada workflow.
+export interface TaskScheduleRules {
+  readonly alertReference: DueReference | null;
+  readonly alertOffsetMinutes: number | null;
+  readonly escalationReference: DueReference | null;
+  readonly escalationOffsetMinutes: number | null;
+}
+
+export interface TaskSchedule {
+  readonly alertAt: Date | null;
+  readonly escalationAt: Date | null;
+}
+
+const scheduleInstant = (
+  reference: DueReference | null,
+  offsetMinutes: number | null,
+  clockStart: Date,
+  businessDates: BusinessDates,
+): Date | null =>
+  reference === null || offsetMinutes === null
+    ? null
+    : computeScheduleInstant({ reference, offsetMinutes }, clockStart, businessDates);
+
+export const computeTaskSchedule = (
+  rules: TaskScheduleRules,
+  clockStart: Date,
+  businessDates: BusinessDates,
+): TaskSchedule => ({
+  alertAt: scheduleInstant(rules.alertReference, rules.alertOffsetMinutes, clockStart, businessDates),
+  escalationAt: scheduleInstant(
+    rules.escalationReference,
+    rules.escalationOffsetMinutes,
+    clockStart,
+    businessDates,
+  ),
+});

@@ -120,6 +120,14 @@ describe('administración de plantillas de flujo', () => {
   afterEach(async () => {
     const { pool } = context.database;
     for (const table of INSTANCE_TABLES) await pool.query(`DELETE FROM ${table}`);
+    // La configuración de reglas (ADR 0018) se copia al publicar y referencia el conjunto.
+    for (const table of ['notification_rule_set_settings', 'notification_award_recipients']) {
+      await pool.query(`
+        DELETE config FROM ${table} AS config
+          JOIN notification_rule_sets AS rule_set ON rule_set.id = config.rule_set_id
+          JOIN workflow_templates AS template ON template.id = rule_set.workflow_template_id
+         WHERE template.created_by IS NOT NULL`);
+    }
     await pool.query(`
       DELETE rule FROM notification_rules AS rule
         JOIN notification_rule_sets AS rule_set ON rule_set.id = rule.rule_set_id
@@ -142,7 +150,7 @@ describe('administración de plantillas de flujo', () => {
     await pool.query(`
       UPDATE workflow_templates
          SET status = 'PUBLISHED', archived_at = NULL, archived_by = NULL,
-             is_active = (code = 'REMATE_JUDICIAL' AND version = 3)`);
+             is_active = (code = 'REMATE_JUDICIAL' AND version = 1)`);
   });
 
   it('solo el administrador puede ver y cambiar plantillas', async () => {
@@ -159,12 +167,12 @@ describe('administración de plantillas de flujo', () => {
 
   it('una nueva versión se edita como borrador, se publica y la usan los workflows nuevos', async () => {
     const seeded = await activeTemplate();
-    expect(seeded).toMatchObject({ code: 'REMATE_JUDICIAL', version: 3, status: 'PUBLISHED' });
+    expect(seeded).toMatchObject({ code: 'REMATE_JUDICIAL', version: 1, status: 'PUBLISHED' });
 
     const created = await api('POST', '', { sourceTemplateId: seeded.id });
     expect(created.status).toBe(201);
     const draft = templateOf(created);
-    expect(draft).toMatchObject({ version: 4, status: 'DRAFT', isActive: false, taskCount: 13 });
+    expect(draft).toMatchObject({ version: 2, status: 'DRAFT', isActive: false, taskCount: 12 });
 
     const lastTask = draft.tasks.at(-1);
     if (!lastTask) throw new Error('El borrador no copió las tareas');
@@ -202,13 +210,16 @@ describe('administración de plantillas de flujo', () => {
           dependsOn: [lastTask.code],
           position: { x: 640, y: 480 },
           evidenceForm: closingForm,
+          alert: { reference: 'GUARANTEE_WINDOW_END', offsetMinutes: -30 },
+          escalation: { reference: 'GUARANTEE_WINDOW_END', offsetMinutes: 10 },
+          allowsSos: true,
         },
       ],
     });
     expect(saved.status).toBe(200);
     expect(templateOf(saved)).toMatchObject({
       name: 'Remate judicial (con cierre)',
-      taskCount: 14,
+      taskCount: 13,
     });
     expect(templateOf(saved).tasks.at(-1)).toMatchObject({
       code: 'CLOSE_FILE',
@@ -216,6 +227,15 @@ describe('administración de plantillas de flujo', () => {
       dependsOn: [lastTask.code],
       position: { x: 640, y: 480 },
       evidenceForm: closingForm,
+      alert: { reference: 'GUARANTEE_WINDOW_END', offsetMinutes: -30 },
+      escalation: { reference: 'GUARANTEE_WINDOW_END', offsetMinutes: 10 },
+      allowsSos: true,
+    });
+    // Sin los campos nuevos, la tarea queda sin alerta, sin escalamiento y sin SOS.
+    expect(templateOf(saved).tasks[0]).toMatchObject({
+      alert: null,
+      escalation: null,
+      allowsSos: false,
     });
 
     const published = await api('POST', `/${draft.id}/publish`);
@@ -228,7 +248,7 @@ describe('administración de plantillas de flujo', () => {
     expect(problemOf(edited).code).toBe('TEMPLATE_NOT_DRAFT');
     expect((await api('DELETE', `/${draft.id}`)).status).toBe(409);
 
-    // Los workflows nuevos usan la v3 y heredan las reglas de notificación de la v2.
+    // Los workflows nuevos usan la v2 y heredan las reglas de notificación de la v1.
     const workflow = await startWorkflowFor(context, cast, await givenProperty(context));
     expect(workflow.tasks.map((task) => task.code)).toContain('CLOSE_FILE');
     const detail = await callApi(context, 'GET', `/api/workflows/${String(workflow.id)}`, {
@@ -246,7 +266,17 @@ describe('administración de plantillas de flujo', () => {
         WHERE assignment.workflow_instance_id = ? AND rule_set.workflow_template_id = ?`,
       [workflow.id, draft.id],
     );
-    expect(ruleRows[0]?.rules).toBe(10);
+    expect(ruleRows[0]?.rules).toBe(19);
+    // También heredan los horarios de la v1 (ADR 0018).
+    const [settingsRows] = await context.database.pool.query<RowDataPacket[]>(
+      `SELECT COUNT(*) AS total
+         FROM workflow_notification_rule_sets AS assignment
+         JOIN notification_rule_set_settings AS settings
+           ON settings.rule_set_id = assignment.rule_set_id
+        WHERE assignment.workflow_instance_id = ?`,
+      [workflow.id],
+    );
+    expect(settingsRows[0]?.total).toBe(1);
 
     // La activa no se archiva; la anterior sí.
     expect(problemOf(await api('POST', `/${draft.id}/archive`)).code).toBe('TEMPLATE_ACTIVE');

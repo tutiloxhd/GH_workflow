@@ -29,9 +29,11 @@ import {
   describeDeadline,
   type DeadlineDayKind,
   type DeadlineRule,
+  type ScheduleRule,
 } from '../../core/workflow/deadline-rule';
 import type { DueReference, EvidenceForm } from '../../core/workflow/workflow.model';
 import { DeadlineRuleEditor } from '../../shared/deadline/deadline-rule-editor';
+import { ScheduleRuleEditor } from '../../shared/deadline/schedule-rule-editor';
 import { COLUMN_WIDTH, layoutPositions, wouldCreateCycle } from './diagram-layout';
 import { EvidenceFormBuilder } from './evidence-form-builder';
 import { FlowDiagram, type DiagramLink, type DiagramNode, type DiagramPoint } from './flow-diagram';
@@ -51,6 +53,9 @@ interface EditableTask {
   dependsOn: string[];
   position: DiagramPoint;
   evidenceForm: EvidenceForm | null;
+  alert: ScheduleRule | null;
+  escalation: ScheduleRule | null;
+  allowsSos: boolean;
 }
 
 type ViewMode = 'diagram' | 'list';
@@ -88,6 +93,7 @@ function shortDeadline(rule: DeadlineRule, dayKind: DeadlineDayKind): string {
     RouterLink,
     NgTemplateOutlet,
     DeadlineRuleEditor,
+    ScheduleRuleEditor,
     EvidenceFormBuilder,
     FlowDiagram,
   ],
@@ -142,6 +148,9 @@ export class TemplateEditorPage implements OnInit {
       badges: [
         ...(task.dependsOn.length === 0 ? ['Inicial'] : []),
         ...(task.requiresEvidence ? ['Evidencia'] : []),
+        ...(task.alert ? ['Alerta'] : []),
+        ...(task.escalation ? ['Escala'] : []),
+        ...(task.allowsSos ? ['SOS'] : []),
       ],
       position: task.position,
       dependsOnKeys: task.dependsOn
@@ -259,6 +268,15 @@ export class TemplateEditorPage implements OnInit {
     this.touch();
   }
 
+  protected setSchedule(
+    task: EditableTask,
+    kind: 'alert' | 'escalation',
+    rule: ScheduleRule | null,
+  ): void {
+    task[kind] = rule;
+    this.touch();
+  }
+
   protected touch(): void {
     this.tasks.update((tasks) => [...tasks]);
     this.isDirty.set(true);
@@ -326,6 +344,9 @@ export class TemplateEditorPage implements OnInit {
         dueOffsetMinutes: 0,
         dependsOn: last?.code ? [last.code] : [],
         evidenceForm: null,
+        alert: null,
+        escalation: null,
+        allowsSos: false,
         // A la derecha de la última tarea, donde la flecha queda corta.
         position: last ? { x: last.position.x + COLUMN_WIDTH, y: last.position.y } : { x: 0, y: 0 },
       },
@@ -371,6 +392,9 @@ export class TemplateEditorPage implements OnInit {
       dependsOn: task.dependsOn,
       position: { x: Math.round(task.position.x), y: Math.round(task.position.y) },
       evidenceForm: task.evidenceForm,
+      alert: task.alert,
+      escalation: task.escalation,
+      allowsSos: task.allowsSos,
     }));
   }
 

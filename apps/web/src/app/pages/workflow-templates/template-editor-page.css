@@ -121,6 +121,26 @@
   accent-color: var(--primary);
 }
 
+.alerts-section {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.alerts-section > legend {
+  padding: 0 4px;
+  font-size: 0.8125rem;
+  font-weight: 650;
+}
+
+.alerts-section > .field-hint {
+  margin: 0;
+}
+
 .dependencies {
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
 }

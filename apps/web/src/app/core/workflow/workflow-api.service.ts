@@ -151,6 +151,16 @@ export class WorkflowApiService {
     return this.command(this.http.post(`/api/tasks/${taskId}/complete`, null));
   }
 
+  // Informa un problema (SOS): escala de inmediato a administración; la tarea sigue abierta.
+  raiseSos(taskId: number, reason: string): Promise<WorkflowDetail> {
+    return this.command(this.http.post(`/api/tasks/${String(taskId)}/sos`, { reason }));
+  }
+
+  // Documento de la tarea (Word); se descarga con un enlace normal y la cookie de sesión.
+  documentUrl(taskId: number, documentKey: string): string {
+    return `/api/tasks/${String(taskId)}/documents/${encodeURIComponent(documentKey)}`;
+  }
+
   submitEvidence(taskId: number, formData: EvidenceData): Promise<WorkflowDetail> {
     return this.command(this.http.put(`/api/tasks/${taskId}/evidence`, { formData }));
   }

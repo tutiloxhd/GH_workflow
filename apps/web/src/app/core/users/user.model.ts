@@ -12,6 +12,8 @@ export interface User {
   readonly rut: string | null;
   readonly regionId: number | null;
   readonly regionName: string | null;
+  // Solo dígitos con código de país (56912345678); null = sin WhatsApp.
+  readonly whatsappPhone: string | null;
   readonly status: UserStatus;
   readonly roles: readonly RoleCode[];
   readonly createdAt: string;
@@ -34,3 +36,15 @@ export const STATUS_LABELS: Readonly<Record<UserStatus, string>> = {
   INACTIVE: 'Inactivo',
   BLOCKED: 'Bloqueado',
 };
+
+// «56912345678» → «+56 9 1234 5678»; otros países se muestran con «+» y sin agrupar.
+export function formatWhatsappPhone(phone: string | null): string {
+  if (!phone) return '';
+  const chileanMobile = /^56(9)(\d{4})(\d{4})$/.exec(phone);
+  if (chileanMobile) return `+56 ${chileanMobile[1]} ${chileanMobile[2]} ${chileanMobile[3]}`;
+  return `+${phone}`;
+}
+
+export const WHATSAPP_PHONE_HINT = 'Con código de país, por ejemplo +56 9 1234 5678.';
+export const INVALID_WHATSAPP_PHONE_MESSAGE =
+  'El número de WhatsApp no es válido. Usa el formato +56 9 1234 5678.';

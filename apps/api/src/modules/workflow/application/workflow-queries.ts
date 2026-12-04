@@ -1,4 +1,5 @@
 import { fail, succeed, type Result } from '../../../platform/result.js';
+import { documentsOfTask } from '../domain/task-documents.js';
 import { findUserNames } from '../../identity/persistence/users-repository.js';
 import {
   addBusinessCalendarDays,
@@ -112,6 +113,10 @@ export async function getWorkflowDetail(
       dueAt: toIso(task.dueAt),
       isOverdue:
         (task.status === 'READY' || task.status === 'IN_PROGRESS') && isOverdue(task.dueAt, now),
+      // Aviso al titular y escalamiento a ADMIN calculados al activar (ADR 0018).
+      alertAt: toIso(task.alertAt),
+      escalationAt: toIso(task.escalationAt),
+      allowsSos: task.allowsSos,
       activatedAt: toIso(task.activatedAt),
       completedAt: toIso(task.completedAt),
       requiresEvidence: task.requiresEvidence,
@@ -122,6 +127,11 @@ export async function getWorkflowDetail(
         mimeType: photo.mimeType,
         sizeBytes: photo.sizeBytes,
         createdAt: photo.createdAt.toISOString(),
+      })),
+      documents: documentsOfTask(task.code).map(({ key, label, filename }) => ({
+        key,
+        label,
+        filename,
       })),
     })),
   });

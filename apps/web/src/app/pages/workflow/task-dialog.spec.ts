@@ -22,6 +22,10 @@ const collectValeVista: WorkflowTask = {
   deadline: { dueReference: 'TASK_ACTIVATED_AT', dueOffsetDays: 3, dueOffsetMinutes: 0 },
   dueAt: '2026-11-15T12:00:00.000Z',
   isOverdue: false,
+  alertAt: null,
+  escalationAt: null,
+  allowsSos: false,
+  documents: [],
   activatedAt: '2026-11-12T12:00:00.000Z',
   completedAt: null,
   requiresEvidence: true,
@@ -192,6 +196,141 @@ describe('TaskDialog', () => {
       await fixture.whenStable();
       expect(element.textContent).toContain('Tarea completada.');
     });
+  });
+});
+
+describe('TaskDialog · SOS, documentos y decisiones', () => {
+  const prepareParticipation: WorkflowTask = {
+    ...collectValeVista,
+    id: 40,
+    code: 'PREPARE_PARTICIPATION_AND_ALERTS',
+    name: 'Preparar participación',
+    requiresEvidence: false,
+    evidenceForm: null,
+    allowsSos: true,
+    escalationAt: '2026-12-07T12:10:00.000Z',
+    documents: [
+      {
+        key: 'GUARANTEE_FORM',
+        label: 'Formulario del Poder Judicial',
+        filename: 'Formulario Poder Judicial.docx',
+      },
+    ],
+  };
+  const guaranteeReview: WorkflowTask = {
+    ...collectValeVista,
+    id: 41,
+    code: 'GUARANTEE_REVIEW',
+    name: 'Revisión de garantía',
+    evidenceForm: {
+      fields: [
+        {
+          name: 'decision',
+          label: 'Decisión',
+          type: 'CHOICE',
+          isRequired: true,
+          options: [
+            { value: 'PARTICIPATE', label: 'Participa' },
+            { value: 'DO_NOT_PARTICIPATE', label: 'No participa', effect: 'SUSPEND_WORKFLOW' },
+          ],
+        },
+      ],
+    },
+    evidence: {
+      formData: { decision: 'DO_NOT_PARTICIPATE' },
+      updatedAt: '2026-11-12T13:00:00.000Z',
+    },
+  };
+
+  let fixture: ComponentFixture<TaskDialog>;
+  let http: HttpTestingController;
+  let element: HTMLElement;
+
+  const button = (text: string) =>
+    Array.from(element.querySelectorAll('button')).find((candidate) =>
+      candidate.textContent?.includes(text),
+    );
+
+  async function open(task: WorkflowTask): Promise<void> {
+    HTMLDialogElement.prototype.showModal = vi.fn();
+    HTMLDialogElement.prototype.close = vi.fn();
+    TestBed.configureTestingModule({
+      imports: [TaskDialog],
+      providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+    });
+    http = TestBed.inject(HttpTestingController);
+    const loading = TestBed.inject(AuthService).loadCurrentUser();
+    http.expectOne('/api/auth/me').flush({
+      user: {
+        id: MANAGER_ID,
+        name: 'Gestor Sintético',
+        email: 'gestor@example.test',
+        status: 'ACTIVE',
+        roles: ['MANAGER'],
+        createdAt: '2026-11-12T12:00:00.000Z',
+      },
+    });
+    await loading;
+    fixture = TestBed.createComponent(TaskDialog);
+    fixture.componentRef.setInput('workflowId', 5);
+    fixture.componentRef.setInput('taskId', task.id);
+    element = fixture.nativeElement as HTMLElement;
+    fixture.detectChanges();
+    http.expectOne('/api/workflows/5').flush({ workflow: workflowWith(task) });
+    await vi.waitFor(async () => {
+      await fixture.whenStable();
+      expect(element.textContent).toContain(task.name);
+    });
+  }
+
+  afterEach(() => {
+    http.verify();
+  });
+
+  it('ofrece la descarga del documento y muestra el escalamiento', async () => {
+    await open(prepareParticipation);
+    const link = element.querySelector<HTMLAnchorElement>('a[download]');
+    expect(link?.getAttribute('href')).toBe('/api/tasks/40/documents/GUARANTEE_FORM');
+    expect(link?.getAttribute('download')).toBe('Formulario Poder Judicial.docx');
+    expect(element.textContent).toContain('Escala a administración');
+  });
+
+  it('el titular envía un SOS con su motivo', async () => {
+    await open(prepareParticipation);
+    button('SOS: informar un problema')?.click();
+    await fixture.whenStable();
+
+    button('Enviar SOS')?.click();
+    await fixture.whenStable();
+    http.expectNone('/api/tasks/40/sos');
+    expect(element.textContent).toContain('Describe el problema antes de enviar el SOS.');
+
+    const textarea = element.querySelector<HTMLTextAreaElement>('textarea');
+    if (!textarea) throw new Error('Falta el campo del motivo');
+    textarea.value = 'El tribunal cambió la sala';
+    textarea.dispatchEvent(new Event('input'));
+    button('Enviar SOS')?.click();
+    const request = http.expectOne('/api/tasks/40/sos');
+    expect(request.request.body).toEqual({ reason: 'El tribunal cambió la sala' });
+    request.flush({ workflow: workflowWith(prepareParticipation) });
+    await vi.waitFor(async () => {
+      await fixture.whenStable();
+      expect(element.textContent).toContain('SOS enviado');
+    });
+  });
+
+  it('sin SOS permitido no muestra el botón', async () => {
+    await open({ ...prepareParticipation, allowsSos: false });
+    expect(button('SOS: informar un problema')).toBeUndefined();
+  });
+
+  it('advierte que completar con «No participa» suspende el workflow', async () => {
+    await open(guaranteeReview);
+    expect(element.textContent).not.toContain('quedará suspendido');
+    button('Completar')?.click();
+    await fixture.whenStable();
+    expect(element.textContent).toContain('Elegiste «No participa»');
+    expect(element.textContent).toContain('quedará suspendido');
   });
 });
 

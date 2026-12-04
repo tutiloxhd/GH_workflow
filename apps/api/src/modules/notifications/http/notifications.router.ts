@@ -21,18 +21,38 @@ import {
   listPublishedNotificationRuleSets,
   publishNotificationRuleSet,
 } from '../application/notification-rules.js';
+import {
+  findInvalidRecipientIds,
+  MINUTES_PER_DAY,
+} from '../application/rule-set-configuration.js';
 
 const positiveId = z.coerce.number().int().positive();
 const notificationParams = z.strictObject({ notificationId: positiveId });
 const ruleSetParams = z.strictObject({ ruleSetId: positiveId });
+const minuteOfDay = z.number().int().min(0).max(MINUTES_PER_DAY - 1);
 const rulesBody = z.strictObject({
   rules: z.array(
     z.strictObject({
       eventType: z.enum(NOTIFICATION_TRIGGERS),
       offsetMinutes: z.number().int().min(0).max(525_600),
       isEnabled: z.boolean(),
+      isWhatsappEnabled: z.boolean().optional(),
     }),
   ),
+  settings: z
+    .strictObject({
+      dailyDigestMinuteOfDay: minuteOfDay,
+      isDailyDigestBusinessDaysOnly: z.boolean(),
+      auctionEveStartMinute: minuteOfDay,
+      auctionEveEndMinute: z.number().int().min(1).max(MINUTES_PER_DAY),
+      guaranteeBriefingMinuteOfDay: minuteOfDay,
+    })
+    .refine((settings) => settings.auctionEveStartMinute < settings.auctionEveEndMinute, {
+      message: 'La ventana de la víspera debe terminar después de empezar',
+      path: ['auctionEveEndMinute'],
+    })
+    .optional(),
+  awardRecipientIds: z.array(z.number().int().positive()).max(50).optional(),
 });
 const listQuery = z.strictObject({
   limit: z.coerce.number().int().min(1).max(100).default(30),
@@ -64,11 +84,19 @@ export function createNotificationsRouter(identity: IdentityDependencies): Route
       sendProblem(response, PROBLEMS.validationFailed, { invalidFields: ['rules'] });
       return;
     }
+    const { awardRecipientIds } = parsedBody.data;
+    if (
+      awardRecipientIds &&
+      (await findInvalidRecipientIds(identity.database.db, awardRecipientIds)).length > 0
+    ) {
+      sendProblem(response, PROBLEMS.validationFailed, { invalidFields: ['awardRecipientIds'] });
+      return;
+    }
     const ruleSet = await publishNotificationRuleSet(
       identity,
       parsedParams.data.ruleSetId,
       getCurrentUser(response).id,
-      parsedBody.data.rules,
+      parsedBody.data,
     );
     if (!ruleSet) {
       sendProblem(response, PROBLEMS.notFound);

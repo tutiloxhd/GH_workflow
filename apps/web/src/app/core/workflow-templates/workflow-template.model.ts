@@ -1,6 +1,7 @@
 import type { RoleCode } from '../users/user.model';
-import type { DeadlineDayKind } from '../workflow/deadline-rule';
+import type { DeadlineDayKind, ScheduleRule } from '../workflow/deadline-rule';
 import type {
+  ChoiceOptionEffect,
   DueReference,
   EvidenceFieldType,
   EvidenceForm,
@@ -23,6 +24,11 @@ export interface TemplateTask {
   readonly position: { readonly x: number; readonly y: number } | null;
   // Formulario de evidencia de la tarea; null = sin formulario.
   readonly evidenceForm: EvidenceForm | null;
+  // Aviso al titular (app) y escalamiento a ADMIN (app + WhatsApp); null = no aplica.
+  readonly alert: ScheduleRule | null;
+  readonly escalation: ScheduleRule | null;
+  // El titular puede informar un problema (SOS) que escala de inmediato.
+  readonly allowsSos: boolean;
 }
 
 export interface TemplateSummary {
@@ -51,6 +57,7 @@ export interface TemplateCatalog {
   readonly dueReferences: readonly DueReference[];
   readonly evidenceFieldTypes: readonly EvidenceFieldType[];
   readonly participantAssignmentTaskCode: string;
+  readonly choiceOptionEffects: readonly ChoiceOptionEffect[];
 }
 
 // Problemas de estructura que informa la API al guardar o publicar.

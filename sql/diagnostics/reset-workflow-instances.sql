@@ -15,6 +15,7 @@ BEGIN
   END;
   START TRANSACTION;
   DELETE FROM push_deliveries;
+  DELETE FROM whatsapp_messages;
   DELETE FROM notifications;
   DELETE FROM notification_jobs;
   DELETE FROM notification_outbox;

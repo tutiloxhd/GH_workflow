@@ -117,7 +117,7 @@ paths:
           $ref: '#/components/responses/Problem'
     put:
       operationId: updateOwnProfile
-      summary: Actualiza el nombre y correo del usuario autenticado
+      summary: Actualiza el nombre, correo y WhatsApp del usuario autenticado
       tags: [auth]
       requestBody:
         required: true
@@ -130,6 +130,8 @@ paths:
               properties:
                 name: { type: string, minLength: 1, maxLength: 150 }
                 email: { type: string, format: email, maxLength: 190 }
+                whatsappPhone:
+                  $ref: '#/components/schemas/WhatsappPhoneInput'
       responses:
         '200':
           description: Perfil actualizado
@@ -226,6 +228,8 @@ paths:
                 roles:
                   type: array
                   items: { $ref: '#/components/schemas/RoleCode' }
+                whatsappPhone:
+                  $ref: '#/components/schemas/WhatsappPhoneInput'
       responses:
         '201':
           description: Usuario creado
@@ -277,6 +281,35 @@ paths:
           $ref: '#/components/responses/Problem'
         '409':
           $ref: '#/components/responses/UserChangeConflict'
+
+  /api/users/{userId}/contact:
+    patch:
+      operationId: updateUserContact
+      summary: Registra o borra el número de WhatsApp de un usuario (ADMIN)
+      tags: [users]
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [whatsappPhone]
+              properties:
+                whatsappPhone:
+                  $ref: '#/components/schemas/WhatsappPhoneInput'
+      responses:
+        '200':
+          description: Contacto actualizado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserEnvelope' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
 
   /api/users/{userId}/deactivate:
     post:
@@ -687,6 +720,53 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
 
+  /api/tasks/{taskId}/sos:
+    post:
+      operationId: raiseTaskSos
+      summary: El titular informa un problema; escala de inmediato a ADMIN (ADR 0018)
+      description: La tarea sigue abierta. Solo el titular o su suplente, en tareas que admiten SOS.
+      tags: [tasks]
+      parameters: [{ $ref: '#/components/parameters/TaskId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 1, maxLength: 1000 }
+      responses:
+        '200': { $ref: '#/components/responses/WorkflowChanged' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409':
+          description: '`SOS_NOT_ALLOWED`, `WORKFLOW_NOT_ACTIVE` o `TASK_NOT_OPEN`.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /api/tasks/{taskId}/documents/{documentKey}:
+    get:
+      operationId: downloadTaskDocument
+      summary: Descarga un documento de la tarea con autorización del workflow
+      tags: [tasks]
+      parameters:
+        - { $ref: '#/components/parameters/TaskId' }
+        - name: documentKey
+          in: path
+          required: true
+          schema: { type: string, enum: [GUARANTEE_FORM] }
+      responses:
+        '200':
+          description: Documento Word
+          content:
+            application/vnd.openxmlformats-officedocument.wordprocessingml.document:
+              schema: { type: string, format: binary }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+
   /api/tasks/{taskId}/deadline:
     put:
       operationId: changeTaskDeadline
@@ -1005,13 +1085,26 @@ paths:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               required: [rules]
               properties:
                 rules:
+                  description: >
+                    Una regla por evento. Los eventos agregados después de la primera versión
+                    pueden omitirse y quedan desactivados. Sin `isWhatsappEnabled`, la regla
+                    conserva el valor de la versión anterior.
                   type: array
-                  minItems: 5
-                  maxItems: 5
                   items: { $ref: '#/components/schemas/NotificationRule' }
+                settings:
+                  description: Ausente = se copian los horarios de la versión anterior.
+                  $ref: '#/components/schemas/NotificationRuleSetSettings'
+                awardRecipientIds:
+                  description: >
+                    Usuarios activos que reciben el aviso de remate adjudicado. Ausente = se
+                    copian los de la versión anterior.
+                  type: array
+                  maxItems: 50
+                  items: { type: integer, minimum: 1 }
       responses:
         '200':
           description: Nueva versión publicada
@@ -1169,6 +1262,10 @@ paths:
                   participantAssignmentTaskCode:
                     description: Código de la tarea que exige asignar gestor y postor para completarse.
                     type: string
+                  choiceOptionEffects:
+                    description: Efectos que puede tener una opción de lista (ADR 0018).
+                    type: array
+                    items: { type: string, enum: [SUSPEND_WORKFLOW] }
         '403': { $ref: '#/components/responses/Problem' }
 
   /api/workflow-templates/{templateId}:
@@ -1394,6 +1491,9 @@ components:
             - GUARANTEE_PAYMENT_AT
             - GUARANTEE_RETURN_AT
             - BALANCE_PAYMENT_AT
+            - GUARANTEE_WINDOW_START
+            - GUARANTEE_WINDOW_END
+            - AUCTION_DAY
         dueOffsetDays: { type: integer, minimum: -365, maximum: 365 }
         dueOffsetMinutes: { type: integer, minimum: -525600, maximum: 525600 }
         dependsOn:
@@ -1417,6 +1517,41 @@ components:
           oneOf:
             - { $ref: '#/components/schemas/EvidenceForm' }
             - { type: 'null' }
+        alert:
+          description: Aviso al titular (solo app); null u omitida = sin alerta.
+          oneOf:
+            - { $ref: '#/components/schemas/ScheduleRule' }
+            - { type: 'null' }
+        escalation:
+          description: Escalamiento a ADMIN (app + WhatsApp); null u omitida = sin escalamiento.
+          oneOf:
+            - { $ref: '#/components/schemas/ScheduleRule' }
+            - { type: 'null' }
+        allowsSos:
+          description: El titular puede informar un problema que escala de inmediato.
+          type: boolean
+          default: false
+    ScheduleRule:
+      type: object
+      additionalProperties: false
+      required: [reference, offsetMinutes]
+      properties:
+        reference:
+          type: string
+          enum:
+            - TASK_ACTIVATED_AT
+            - AUCTION_AT
+            - GUARANTEE_PAYMENT_AT
+            - GUARANTEE_RETURN_AT
+            - BALANCE_PAYMENT_AT
+            - GUARANTEE_WINDOW_START
+            - GUARANTEE_WINDOW_END
+            - AUCTION_DAY
+        offsetMinutes:
+          description: Minutos desde la referencia; negativos = antes.
+          type: integer
+          minimum: -525600
+          maximum: 525600
     WorkflowTemplateSummary:
       type: object
       required:
@@ -1487,12 +1622,44 @@ components:
             - WORKFLOW_RESUMED
             - WORKFLOW_CANCELLED
             - WORKFLOW_REPROGRAMMED
+            - DAILY_DIGEST
+            - PARTICIPANT_ASSIGNED
+            - PARTICIPANT_UNASSIGNED
+            - AUCTION_EVE
+            - GUARANTEE_BRIEFING
+            - PARTICIPATION_DECLINED
+            - AUCTION_AWARDED
+            - AUCTION_NOT_AWARDED
+            - TASK_SOS
         offsetMinutes: { type: integer, minimum: 0, maximum: 525600 }
         isEnabled: { type: boolean }
+        isWhatsappEnabled:
+          description: Además de la app, envía el aviso por WhatsApp (ADR 0017).
+          type: boolean
+    NotificationRuleSetSettings:
+      type: object
+      additionalProperties: false
+      description: Minutos desde la medianoche de Santiago (ADR 0018).
+      required:
+        - dailyDigestMinuteOfDay
+        - isDailyDigestBusinessDaysOnly
+        - auctionEveStartMinute
+        - auctionEveEndMinute
+        - guaranteeBriefingMinuteOfDay
+      properties:
+        dailyDigestMinuteOfDay: { type: integer, minimum: 0, maximum: 1439 }
+        isDailyDigestBusinessDaysOnly: { type: boolean }
+        auctionEveStartMinute: { type: integer, minimum: 0, maximum: 1439 }
+        auctionEveEndMinute:
+          description: Debe ser mayor que auctionEveStartMinute.
+          type: integer
+          minimum: 1
+          maximum: 1440
+        guaranteeBriefingMinuteOfDay: { type: integer, minimum: 0, maximum: 1439 }
     NotificationRuleSet:
       type: object
       additionalProperties: false
-      required: [id, version, workflowTemplate, rules]
+      required: [id, version, workflowTemplate, rules, settings, awardRecipients]
       properties:
         id: { type: integer }
         version: { type: integer }
@@ -1507,6 +1674,10 @@ components:
         rules:
           type: array
           items: { $ref: '#/components/schemas/NotificationRule' }
+        settings: { $ref: '#/components/schemas/NotificationRuleSetSettings' }
+        awardRecipients:
+          type: array
+          items: { $ref: '#/components/schemas/PersonRef' }
     Notification:
       type: object
       additionalProperties: false
@@ -1515,10 +1686,12 @@ components:
         id: { type: integer }
         trigger:
           type: string
-          enum: [TASK_ASSIGNED, TASK_REMINDER, TASK_ESCALATION, TASK_OVERDUE, TASK_COMPLETED, EVIDENCE_SUBMITTED, WORKFLOW_SUSPENDED, WORKFLOW_RESUMED, WORKFLOW_CANCELLED, WORKFLOW_REPROGRAMMED]
+          enum: [TASK_ASSIGNED, TASK_REMINDER, TASK_ESCALATION, TASK_OVERDUE, TASK_COMPLETED, EVIDENCE_SUBMITTED, WORKFLOW_SUSPENDED, WORKFLOW_RESUMED, WORKFLOW_CANCELLED, WORKFLOW_REPROGRAMMED, DAILY_DIGEST, PARTICIPANT_ASSIGNED, PARTICIPANT_UNASSIGNED, AUCTION_EVE, GUARANTEE_BRIEFING, PARTICIPATION_DECLINED, AUCTION_AWARDED, AUCTION_NOT_AWARDED, TASK_SOS]
         title: { type: string }
         body: { type: string }
-        workflowId: { type: integer }
+        workflowId:
+          type: [integer, 'null']
+          description: Nulo en avisos que no pertenecen a un workflow (resumen diario).
         taskId: { type: [integer, 'null'] }
         readAt: { type: [string, 'null'], format: date-time }
         createdAt: { type: string, format: date-time }
@@ -1648,6 +1821,9 @@ components:
               GUARANTEE_PAYMENT_AT,
               GUARANTEE_RETURN_AT,
               BALANCE_PAYMENT_AT,
+              GUARANTEE_WINDOW_START,
+              GUARANTEE_WINDOW_END,
+              AUCTION_DAY,
             ]
         dueOffsetDays:
           type: integer
@@ -1675,6 +1851,15 @@ components:
         deadline: { $ref: '#/components/schemas/DeadlineRule' }
         dueAt: { type: [string, 'null'], format: date-time }
         isOverdue: { type: boolean }
+        alertAt:
+          description: Momento del aviso al titular, calculado al activar.
+          type: [string, 'null']
+          format: date-time
+        escalationAt:
+          description: Momento del escalamiento a ADMIN, calculado al activar.
+          type: [string, 'null']
+          format: date-time
+        allowsSos: { type: boolean }
         activatedAt: { type: [string, 'null'], format: date-time }
         completedAt: { type: [string, 'null'], format: date-time }
         requiresEvidence: { type: boolean }
@@ -1697,6 +1882,16 @@ components:
               mimeType: { type: string }
               sizeBytes: { type: integer }
               createdAt: { type: string, format: date-time }
+        documents:
+          type: array
+          description: Documentos que la tarea ofrece para descargar (por ahora, Word en blanco).
+          items:
+            type: object
+            required: [key, label, filename]
+            properties:
+              key: { type: string, enum: [GUARANTEE_FORM] }
+              label: { type: string }
+              filename: { type: string }
     EvidenceForm:
       type: object
       description: >
@@ -1726,6 +1921,12 @@ components:
                   properties:
                     value: { type: string }
                     label: { type: string }
+                    effect:
+                      description: >
+                        SUSPEND_WORKFLOW = elegir esta opción y completar la tarea suspende el
+                        workflow (p. ej. «No participa»).
+                      type: string
+                      enum: [SUSPEND_WORKFLOW]
     WorkflowSummary:
       type: object
       properties:
@@ -1829,7 +2030,8 @@ components:
     User:
       type: object
       additionalProperties: false
-      required: [id, name, email, rut, regionId, regionName, status, roles, createdAt]
+      required:
+        [id, name, email, rut, regionId, regionName, whatsappPhone, status, roles, createdAt]
       properties:
         id: { type: integer }
         name: { type: string }
@@ -1837,11 +2039,21 @@ components:
         rut: { type: [string, 'null'] }
         regionId: { type: [integer, 'null'] }
         regionName: { type: [string, 'null'] }
+        whatsappPhone:
+          description: Solo dígitos con código de país (E.164 sin «+»), p. ej. 56912345678.
+          type: [string, 'null']
+          pattern: '^[0-9]{8,15}$'
         status: { type: string, enum: [ACTIVE, INACTIVE, BLOCKED] }
         roles:
           type: array
           items: { $ref: '#/components/schemas/RoleCode' }
         createdAt: { type: string, format: date-time }
+    WhatsappPhoneInput:
+      description: >
+        Número de WhatsApp como lo escribe la persona (acepta «+», espacios y guiones; un móvil
+        chileno puede ir sin 56). Se guarda normalizado. Vacío o null lo borra.
+      type: [string, 'null']
+      maxLength: 30
     UserEnvelope:
       type: object
       required: [user]

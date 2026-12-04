@@ -1,5 +1,10 @@
 # Notificaciones y Panel de control
 
+> Alertas por tarea: [ADR 0018](adr/0018-alertas-por-tarea.md). Canal WhatsApp:
+> [ADR 0017](adr/0017-canal-whatsapp-ultramsg.md). Textos y línea de tiempo del remate:
+> [alertas-y-mensajes-remate.md](alertas-y-mensajes-remate.md). La alerta, el escalamiento y el
+> SOS de cada tarea se configuran en el editor de flujos (sección «Alertas» de la tarea).
+
 ## 1. Objetivo
 
 El sistema de notificaciones informa cambios relevantes del workflow y de sus tareas sin depender de correo electrónico. Los avisos se guardan en la base de datos, aparecen en la campana de la aplicación y permanecen en el historial incluso después de que el usuario los marca como leídos.
@@ -38,6 +43,15 @@ Para pruebas desde el túnel HTTPS de VS Code, configura en `apps/api/.env`
 mantiene `WEB_ORIGIN=http://localhost:4200` y acepta escrituras únicamente desde
 esos dos orígenes explícitos. Reinicia la API cuando cambie el enlace del túnel.
 
+**WhatsApp (UltraMsg)** es un canal adicional para escalamientos y mensajes especiales del
+remate. Cada regla del Panel indica si además se envía por WhatsApp (`is_whatsapp_enabled`).
+Requiere `ULTRAMSG_INSTANCE_ID` y `ULTRAMSG_TOKEN` en worker y scheduler; sin ellas el canal
+queda desactivado. El modo prueba (`WHATSAPP_TEST_MODE=1`, por defecto) redirige todo a
+`WHATSAPP_TEST_RECIPIENT` con el prefijo `[PRUEBA → destino original: …]`. El número de cada
+persona se guarda normalizado en `users.whatsapp_phone`; sin número, el mensaje queda registrado
+como `CANCELLED` con `MISSING_PHONE`. Prueba manual del canal (envío real, requiere autorización):
+`npm run whatsapp:send-test`.
+
 No se envían correos todavía. Nodemailer o SMTP no forman parte del flujo activo actual.
 
 ## 3. Eventos configurables
@@ -47,8 +61,8 @@ Cada versión de plantilla de workflow tiene un conjunto versionado de reglas. T
 | Regla                   | Cuándo se activa                                  | Destinatarios                                                 | Momento                                                                                        |
 | ----------------------- | ------------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | `TASK_ASSIGNED`         | Una tarea se activa o se asigna                   | Titular actual de la tarea                                    | Inmediato, después de confirmar el evento                                                      |
-| `TASK_REMINDER`         | Una tarea abierta tiene fecha de vencimiento      | Titular actual de la tarea                                    | La cantidad de horas configurada antes del vencimiento                                         |
-| `TASK_ESCALATION`       | Una tarea abierta se aproxima al vencimiento      | Todos los usuarios activos con rol `ADMIN` o `LEGAL_REVIEWER` | La cantidad de horas configurada antes del vencimiento                                         |
+| `TASK_REMINDER`         | La tarea tiene alerta configurada                 | Titular actual de la tarea                                    | A la hora de alerta de la tarea                                                                |
+| `TASK_ESCALATION`       | La tarea tiene escalamiento configurado           | Todos los usuarios activos con rol `ADMIN` (app + WhatsApp)   | A la hora de escalamiento de la tarea; de inmediato si ya pasó                                 |
 | `TASK_OVERDUE`          | Una tarea abierta alcanza su fecha de vencimiento | Titular actual de la tarea                                    | En el vencimiento; si se recalcula y ya está vencida, se programa para procesamiento inmediato |
 | `TASK_COMPLETED`        | Una tarea se completa                             | Titular de la tarea completada                                | Inmediato, después de confirmar la operación                                                   |
 | `WORKFLOW_SUSPENDED`    | El workflow se suspende                           | Todos sus participantes activos                               | Inmediato, después de confirmar la suspensión                                                  |
@@ -56,26 +70,35 @@ Cada versión de plantilla de workflow tiene un conjunto versionado de reglas. T
 | `WORKFLOW_CANCELLED`    | El workflow se cancela                            | Todos sus participantes activos                               | Inmediato, después de confirmar la cancelación                                                 |
 | `WORKFLOW_REPROGRAMMED` | Se aplica una nueva fecha de remate               | Todos sus participantes activos                               | Inmediato, después de confirmar la reprogramación                                              |
 
+Además, en la plantilla v1 actual: `DAILY_DIGEST` (resumen diario, solo app), `PARTICIPANT_ASSIGNED`,
+`PARTICIPANT_UNASSIGNED`, `AUCTION_EVE`, `GUARANTEE_BRIEFING`, `PARTICIPATION_DECLINED`,
+`AUCTION_AWARDED`, `AUCTION_NOT_AWARDED` y `TASK_SOS`. Destinatarios, momentos y textos en
+[alertas-y-mensajes-remate.md](alertas-y-mensajes-remate.md). La suspensión por «No participa»
+no repite el aviso genérico `WORKFLOW_SUSPENDED`.
+
 Los destinatarios de eventos de workflow se obtienen con `DISTINCT`, por lo que una persona que ocupe más de una participación recibe un solo aviso por evento.
 
 ## 4. Reglas de tiempo
 
-Solo `TASK_REMINDER` y `TASK_ESCALATION` permiten configurar anticipación. El Panel de control muestra el valor en horas y lo persiste internamente en minutos.
+Desde el ADR 0018 los momentos los define **cada tarea** de la plantilla, no el Panel: una
+alerta, un plazo y un escalamiento, cada uno como referencia + minutos. Las referencias son las
+fechas de la propiedad (`AUCTION_AT`, `GUARANTEE_PAYMENT_AT`, …), la apertura y el cierre del
+horario de garantía del tribunal (`GUARANTEE_WINDOW_START` / `_END`) y las 00:00 del día del
+remate (`AUCTION_DAY`). Se calculan al activar la tarea y se recalculan al reprogramar. La
+anticipación en horas del Panel ya no se usa; el recordatorio de 48 h y el escalamiento de 24 h
+se eliminaron.
 
-Valores iniciales:
+- **Alerta** (`TASK_REMINDER`): al titular, solo si la hora aún no pasó.
+- **Vencimiento** (`TASK_OVERDUE`): al titular; de inmediato si la tarea ya está vencida.
+- **Escalamiento** (`TASK_ESCALATION`): a los ADMIN activos, por app y WhatsApp; de inmediato si
+  la hora ya pasó. Registra `TASK_ESCALATED` en el historial. Un plazo incumplido nunca
+  suspende el workflow: decide un administrador.
+- **Resumen diario** (`DAILY_DIGEST`): una vez al día por persona con tareas abiertas, a la hora
+  configurada (09:00 por defecto), solo en días hábiles salvo configuración contraria.
 
-- Recordatorio al titular: 48 horas antes.
-- Escalamiento a administración y legal: 24 horas antes.
-- Tarea vencida: al momento del vencimiento.
-
-Una tarea genera avisos programados solamente si:
-
-- Tiene titular.
-- Tiene fecha de vencimiento.
-- Está en estado `READY` o `IN_PROGRESS`.
-- La regla correspondiente está activa.
-
-Si la hora de un recordatorio o escalamiento ya pasó al momento de programarlo, ese aviso previo no se genera retroactivamente. El aviso de vencimiento sí se programa inmediatamente cuando la tarea ya está vencida.
+Una tarea genera avisos programados solamente si está en `READY` o `IN_PROGRESS`, tiene la hora
+correspondiente calculada y la regla está activa. Si falta una fecha de referencia (por ejemplo,
+el horario del tribunal), ese aviso no se programa: no se inventa una hora.
 
 ## 5. Cambios de estado de una tarea
 
@@ -108,8 +131,9 @@ El usuario puede marcar una notificación individual o usar **Marcar todas como 
 
 Al hacer clic:
 
-- Una notificación asociada a una tarea abre el workflow y abre directamente el detalle de esa tarea.
-- Una notificación general del workflow abre el workflow correspondiente.
+- Una notificación asociada a una tarea abre directamente el detalle de esa tarea.
+- Una notificación general del workflow (por ejemplo, la víspera del remate) abre el workflow.
+- El resumen diario no pertenece a un remate: abre **Mis tareas**.
 - Antes de navegar, la notificación se marca como leída.
 
 El frontend mantiene el contador mediante Server-Sent Events. La conexión informa cambios aproximadamente cada 15 segundos y existe una consulta de respaldo cada 60 segundos.
@@ -122,10 +146,20 @@ Permiso requerido: `ADMIN`.
 
 El panel permite:
 
-1. Elegir la versión de plantilla de workflow cuando existe más de una.
-2. Activar o desactivar cualquiera de los nueve eventos.
-3. Configurar en horas la anticipación de recordatorios y escalamientos.
-4. Publicar los cambios como una nueva versión inmutable de reglas.
+1. Elegir la versión de plantilla de workflow cuando existe más de una (abre la más reciente).
+2. Activar o desactivar cada aviso en la aplicación, agrupados en avisos de tareas, mensajes del
+   remate y cambios del workflow.
+3. Activar el envío por WhatsApp de cada aviso. El resumen diario es solo de la app.
+4. Configurar los horarios: hora del resumen diario y si es solo en días hábiles, hora del
+   mensaje del día de garantía y ventana de la víspera del remate (desde/hasta).
+5. Elegir los destinatarios del aviso «Remate adjudicado» entre los usuarios activos.
+6. Publicar los cambios como una nueva versión inmutable de reglas.
+
+Los momentos de alerta, vencimiento y escalamiento de cada tarea ya no se configuran aquí: los
+define la tarea en el editor de flujos (ADR 0018). La antigua anticipación en horas no se usa.
+
+El número de WhatsApp de cada persona lo registra el administrador en **Usuarios > WhatsApp** o
+la propia persona en **Mi perfil**. Se guarda normalizado (solo dígitos con código de país).
 
 ### Publicación de cambios
 
@@ -134,7 +168,9 @@ Al pulsar **Publicar cambios** se ejecuta una operación transaccional:
 1. Se bloquea el conjunto publicado actual.
 2. Se marca como no publicado.
 3. Se crea un conjunto con número de versión incrementado.
-4. Se copian los nueve valores enviados desde el panel.
+4. Se copian las reglas enviadas, los horarios y los destinatarios de adjudicación. Si un
+   cliente omite el canal WhatsApp, los horarios o los destinatarios, se conservan los de la
+   versión anterior.
 5. Los workflows asociados al conjunto anterior pasan al nuevo.
 6. Después de confirmar la transacción, se cancelan y regeneran los jobs pendientes de sus tareas abiertas.
 
@@ -172,6 +208,21 @@ Cada job tiene:
 
 Antes de materializar un aviso, el scheduler confirma que la tarea siga abierta y que el destinatario siga siendo válido. Si no, cancela el job.
 
+Los avisos del workflow sin tarea (víspera del remate y mensaje de garantía) también son jobs,
+con `task_instance_id` nulo. Se replanifican al confirmar participantes, aprobar la garantía,
+reasignar, suspender, reanudar o reprogramar: un aviso ya enviado no se repite y uno que dejó de
+corresponder se cancela. El scheduler también envía el resumen diario.
+
+### WhatsApp
+
+El worker envía la cola `whatsapp_messages` de a un mensaje, con una pausa aleatoria entre
+`WHATSAPP_SEND_INTERVAL_MIN_MS` y `_MAX_MS` (3 a 5 s) antes de cada envío. Antes de cada lote
+consulta el estado de la sesión: si no está `authenticated`, pospone un minuto sin gastar
+intentos. Reintenta hasta 3 veces con espera creciente solo ante errores transitorios (red,
+timeout, 429, 5xx); un token inválido, un número rechazado o una respuesta que no confirma el
+envío quedan `FAILED`. Los documentos (por ahora, un Word en blanco) se envían como un segundo
+mensaje.
+
 ### Idempotencia
 
 Las notificaciones y jobs usan claves de deduplicación únicas. Un reintento del mismo evento no crea una segunda notificación para el mismo usuario.
@@ -179,11 +230,18 @@ Las notificaciones y jobs usan claves de deduplicación únicas. Un reintento de
 ## 9. Tablas relacionadas
 
 - `notification_rule_sets`: versiones de reglas por versión de plantilla.
-- `notification_rules`: activación y anticipación de cada evento.
+- `notification_rules`: activación de cada evento en la app y por WhatsApp
+  (`is_whatsapp_enabled`). `offset_minutes` queda solo por compatibilidad.
 - `workflow_notification_rule_sets`: conjunto de reglas asociado a cada instancia.
 - `notification_outbox`: eventos pendientes de materialización.
 - `notification_jobs`: avisos futuros, reintentos y estado técnico.
-- `notifications`: avisos permanentes visibles para usuarios.
+- `notifications`: avisos permanentes visibles para usuarios (`workflow_instance_id` nulo en el
+  resumen diario).
+- `notification_rule_set_settings`: hora del resumen diario, ventana de la víspera y hora del
+  mensaje de garantía, por conjunto de reglas.
+- `notification_award_recipients`: quiénes reciben el aviso de remate adjudicado.
+- `whatsapp_messages`: cola y registro de cada mensaje de WhatsApp (destino, estado, intentos,
+  id del proveedor y error saneado).
 - `workflow_events`: historial de negocio que origina los efectos.
 
 La columna física del tipo de evento se llama `event_type`; no se utiliza `trigger` como nombre de columna SQL.
@@ -221,9 +279,16 @@ Endpoints para usuarios autenticados:
 Endpoints exclusivos para `ADMIN`:
 
 - `GET /api/notification-rules`: conjuntos publicados.
-- `PUT /api/notification-rules/:ruleSetId`: publicar una nueva versión completa.
+- `PUT /api/notification-rules/:ruleSetId`: publicar una nueva versión (reglas, `settings` y
+  `awardRecipientIds`).
+- `PATCH /api/users/:userId/contact`: registrar o borrar el número de WhatsApp de un usuario.
 
-La actualización exige exactamente una regla por cada evento conocido. No acepta reglas parciales ni eventos duplicados.
+`PUT /api/auth/me` acepta además `whatsappPhone` para que cada persona actualice su número.
+
+La actualización exige una regla por cada evento de la primera versión y no acepta eventos
+duplicados; los eventos agregados después pueden omitirse y quedan desactivados. Publicar una
+plantilla nueva copia las reglas, el canal WhatsApp, los horarios y los destinatarios de la
+plantilla que estaba activa.
 
 ## 12. Diagnóstico básico
 
@@ -236,5 +301,7 @@ Si no aparecen notificaciones, revisar en este orden:
 5. Que `notification_outbox` no tenga filas con `last_error`.
 6. Que `notification_jobs` no esté en `FAILED` o haya sido cancelado por cambio de estado o titular.
 7. Que la notificación no haya sido creada previamente con la misma clave de deduplicación.
+8. Para WhatsApp: que la regla tenga WhatsApp activo, que el usuario tenga `whatsapp_phone` y el
+   `last_error` de `whatsapp_messages` (`MISSING_PHONE`, `INSTANCE_QR`, `INVALID_TOKEN`, …).
 
 Las reglas de configuración se aplican hacia adelante. Publicar una nueva versión también reconstruye los avisos futuros de tareas abiertas, pero nunca reescribe el historial de notificaciones ya emitidas.

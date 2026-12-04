@@ -23,6 +23,11 @@ export const WORKFLOW_EVENT_TYPES = [
   'TASK_DUE_DATE_RECALCULATED',
   'TASK_DUE_SOON',
   'TASK_OVERDUE',
+  // Alertas por tarea y decisiones del remate (ADR 0018).
+  'TASK_ESCALATED',
+  'TASK_SOS_RAISED',
+  'PARTICIPATION_DECLINED',
+  'PARTICIPANT_UNASSIGNED',
 ] as const;
 
 export type WorkflowEventType = (typeof WORKFLOW_EVENT_TYPES)[number];

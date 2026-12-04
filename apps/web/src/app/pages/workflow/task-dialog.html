@@ -31,6 +31,14 @@
         <dd [class.field-error]="current.isOverdue">
           {{ formatDateTime(current.dueAt) }}{{ current.isOverdue ? ' (vencida)' : '' }}
         </dd>
+        @if (current.alertAt) {
+          <dt>Alerta</dt>
+          <dd>{{ formatDateTime(current.alertAt) }}</dd>
+        }
+        @if (current.escalationAt) {
+          <dt>Escala a administración</dt>
+          <dd>{{ formatDateTime(current.escalationAt) }}</dd>
+        }
         @if (current.completedAt) {
           <dt>Completada</dt>
           <dd>{{ formatDateTime(current.completedAt) }}</dd>
@@ -73,6 +81,52 @@
                 <dd class="muted">Sin participantes asignados.</dd>
               }
             </dl>
+          }
+        </section>
+      }
+
+      @if (current.documents.length > 0) {
+        <section aria-labelledby="task-documents-title">
+          <h3 id="task-documents-title">Documentos</h3>
+          @for (document of current.documents; track document.key) {
+            <p>
+              <a class="button link" [href]="documentUrl(document.key)" [attr.download]="document.filename">
+                Descargar {{ document.label }} ({{ document.filename }})
+              </a>
+            </p>
+          }
+        </section>
+      }
+
+      @if (canRaiseSos()) {
+        <section aria-labelledby="task-sos-title">
+          <h3 id="task-sos-title">¿Hay un problema?</h3>
+          @if (isWritingSos()) {
+            <label class="field">
+              Describe el problema
+              <textarea
+                rows="3"
+                [attr.maxlength]="maxSosLength"
+                [value]="sosReason()"
+                [disabled]="isBusy()"
+                (input)="sosReason.set($any($event.target).value)"
+              ></textarea>
+              <span class="field-hint">
+                Se avisa de inmediato a administración por la app y WhatsApp. La tarea sigue abierta.
+              </span>
+            </label>
+            <div class="modal-actions">
+              <button type="button" class="button" [disabled]="isBusy()" (click)="isWritingSos.set(false)">
+                Cancelar
+              </button>
+              <button type="button" class="button danger" [disabled]="isBusy()" (click)="raiseSos()">
+                Enviar SOS
+              </button>
+            </div>
+          } @else {
+            <button type="button" class="button danger" [disabled]="isBusy()" (click)="isWritingSos.set(true)">
+              SOS: informar un problema
+            </button>
           }
         </section>
       }
@@ -144,6 +198,12 @@
           }
         }
       </div>
+      @if (canWork() && isConfirmingCompletion() && suspendingChoice(); as choice) {
+        <p class="form-error" role="alert">
+          Elegiste «{{ choice }}»: al completar, el workflow quedará suspendido y se avisará al
+          gestor y al postor.
+        </p>
+      }
       @if (canWork() && isMissingEvidence()) {
         <p class="muted">Para completar esta tarea primero guarda su evidencia.</p>
       }

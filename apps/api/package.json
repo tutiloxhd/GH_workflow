@@ -24,7 +24,8 @@
     "notifications:worker": "tsx --env-file=.env src/entrypoints/notifications-worker.ts",
     "notifications:worker:start": "node --env-file=.env dist/entrypoints/notifications-worker.js",
     "notifications:scheduler": "tsx --env-file=.env src/entrypoints/notifications-scheduler.ts",
-    "notifications:scheduler:start": "node --env-file=.env dist/entrypoints/notifications-scheduler.js"
+    "notifications:scheduler:start": "node --env-file=.env dist/entrypoints/notifications-scheduler.js",
+    "whatsapp:send-test": "tsx --env-file=.env src/entrypoints/whatsapp-send-test.ts"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",

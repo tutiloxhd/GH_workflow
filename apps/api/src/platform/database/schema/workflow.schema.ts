@@ -12,6 +12,7 @@ import {
   text,
   uniqueIndex,
   varchar,
+  type AnyMySqlColumn,
 } from 'drizzle-orm/mysql-core';
 import { properties, propertySourceChanges } from './admin-new-sync.schema.js';
 import { createdAt, primaryId, referenceId, updatedAt, utcDateTime } from './columns.js';
@@ -46,6 +47,32 @@ const deadlineColumns = () => ({
   dueOffsetDays: int('due_offset_days').notNull().default(DEFAULT_DUE_OFFSET_DAYS),
   dueOffsetMinutes: int('due_offset_minutes').notNull().default(0),
 });
+
+// Alerta y escalamiento de una tarea (ADR 0018): referencia + minutos; ambos nulos = sin aviso.
+const scheduleColumns = () => ({
+  alertReference: varchar('alert_reference', { length: 30, enum: DUE_REFERENCES }),
+  alertOffsetMinutes: int('alert_offset_minutes'),
+  escalationReference: varchar('escalation_reference', { length: 30, enum: DUE_REFERENCES }),
+  escalationOffsetMinutes: int('escalation_offset_minutes'),
+});
+
+type ScheduleColumnTable = {
+  alertReference: AnyMySqlColumn;
+  alertOffsetMinutes: AnyMySqlColumn;
+  escalationReference: AnyMySqlColumn;
+  escalationOffsetMinutes: AnyMySqlColumn;
+};
+
+const scheduleChecks = (tableName: string, table: ScheduleColumnTable) => [
+  check(
+    `chk_${tableName}_alert`,
+    sql`(${table.alertReference} IS NULL) = (${table.alertOffsetMinutes} IS NULL) AND (${table.alertReference} IS NULL OR ${table.alertReference} IN (${DUE_REFERENCE_SQL_LIST}))`,
+  ),
+  check(
+    `chk_${tableName}_escalation`,
+    sql`(${table.escalationReference} IS NULL) = (${table.escalationOffsetMinutes} IS NULL) AND (${table.escalationReference} IS NULL OR ${table.escalationReference} IN (${DUE_REFERENCE_SQL_LIST}))`,
+  ),
+];
 
 // ───────────── Definición (plantilla versionada) ─────────────
 
@@ -126,6 +153,9 @@ export const taskDefinitions = mysqlTable(
     evidenceForm: json('evidence_form'),
     // Plazo base de la plantilla; cada workflow recibe una copia editable en task_instances.
     ...deadlineColumns(),
+    ...scheduleColumns(),
+    // El titular puede informar un problema (SOS) que escala de inmediato a ADMIN (ADR 0018).
+    allowsSos: boolean('allows_sos').notNull().default(false),
     createdAt: createdAt(),
   },
   (table) => [
@@ -143,6 +173,7 @@ export const taskDefinitions = mysqlTable(
       'chk_task_definitions_due_reference',
       sql`${table.dueReference} IN (${DUE_REFERENCE_SQL_LIST})`,
     ),
+    ...scheduleChecks('task_definitions', table),
   ],
 );
 
@@ -330,6 +361,10 @@ export const taskInstances = mysqlTable(
     ...deadlineColumns(),
     dueAt: utcDateTime('due_at'),
     dueReferenceAt: utcDateTime('due_reference_at'),
+    // Copia de la alerta y el escalamiento de la plantilla y sus instantes calculados.
+    ...scheduleColumns(),
+    alertAt: utcDateTime('alert_at'),
+    escalationAt: utcDateTime('escalation_at'),
     activatedAt: utcDateTime('activated_at'),
     startedAt: utcDateTime('started_at'),
     completedAt: utcDateTime('completed_at'),
@@ -383,6 +418,7 @@ export const taskInstances = mysqlTable(
       'chk_task_instances_due_reference',
       sql`${table.dueReference} IN (${DUE_REFERENCE_SQL_LIST})`,
     ),
+    ...scheduleChecks('task_instances', table),
   ],
 );
 
@@ -429,10 +465,21 @@ export const taskEvidencePhotos = mysqlTable(
   },
   (table) => [
     index('idx_task_evidence_photos_task').on(table.taskInstanceId),
-    foreignKey({ name: 'fk_task_evidence_photos_task', columns: [table.taskInstanceId], foreignColumns: [taskInstances.id] }),
-    foreignKey({ name: 'fk_task_evidence_photos_uploader', columns: [table.uploadedBy], foreignColumns: [users.id] }),
+    foreignKey({
+      name: 'fk_task_evidence_photos_task',
+      columns: [table.taskInstanceId],
+      foreignColumns: [taskInstances.id],
+    }),
+    foreignKey({
+      name: 'fk_task_evidence_photos_uploader',
+      columns: [table.uploadedBy],
+      foreignColumns: [users.id],
+    }),
     check('chk_task_evidence_photos_size', sql`${table.sizeBytes} BETWEEN 1 AND 5242880`),
-    check('chk_task_evidence_photos_mime', sql`${table.mimeType} IN ('image/jpeg', 'image/png', 'image/webp')`),
+    check(
+      'chk_task_evidence_photos_mime',
+      sql`${table.mimeType} IN ('image/jpeg', 'image/png', 'image/webp')`,
+    ),
   ],
 );
 

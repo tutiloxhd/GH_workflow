@@ -55,7 +55,7 @@ describe('notificaciones internas', () => {
         }>;
       }
     ).ruleSets;
-    expect(current?.rules).toHaveLength(10);
+    expect(current?.rules).toHaveLength(19);
 
     const published = await callApi(context, 'PUT', `/api/notification-rules/${current?.id}`, {
       sessionCookie: cast.cookies.admin,
@@ -147,8 +147,8 @@ describe('notificaciones internas', () => {
         WHERE event_type IN ('TASK_DUE_SOON', 'TASK_OVERDUE')
         ORDER BY event_type`,
     );
+    // Sin alerta configurada en la tarea no hay aviso previo (ADR 0018): solo el vencimiento.
     expect(events).toEqual([
-      expect.objectContaining({ event_type: 'TASK_DUE_SOON', event_source: 'SYSTEM' }),
       expect.objectContaining({ event_type: 'TASK_OVERDUE', event_source: 'SYSTEM' }),
     ]);
 
@@ -158,6 +158,6 @@ describe('notificaciones internas', () => {
          FROM workflow_events
         WHERE event_type IN ('TASK_DUE_SOON', 'TASK_OVERDUE')`,
     );
-    expect(eventCount[0]?.total).toBe(2);
+    expect(eventCount[0]?.total).toBe(1);
   });
 });

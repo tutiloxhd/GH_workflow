@@ -70,4 +70,9 @@ export const WORKFLOW_PROBLEMS: Readonly<Record<WorkflowFailure, Problem>> = {
     code: 'NEW_AUCTION_DATE_REQUIRED',
     title: 'Indica la nueva fecha de remate para reanudar',
   },
+  SOS_NOT_ALLOWED: {
+    status: 409,
+    code: 'SOS_NOT_ALLOWED',
+    title: 'Esta tarea no admite SOS',
+  },
 };

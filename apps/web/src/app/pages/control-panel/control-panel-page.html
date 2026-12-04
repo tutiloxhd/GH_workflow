@@ -18,7 +18,10 @@
     <div class="card-header settings-header">
       <div>
         <h2 id="notification-settings-title">Notificaciones</h2>
-        <p>Activa avisos y define con cuánta anticipación deben enviarse.</p>
+        <p>
+          Activa cada aviso en la aplicación y, si corresponde, también por WhatsApp. Las alertas,
+          plazos y escalamientos de cada tarea se configuran en el editor de flujos.
+        </p>
       </div>
       @if (ruleSets().length > 1) {
         <label class="field template-selector"
@@ -45,41 +48,124 @@
           {{ formatDateTime(ruleSet.createdAt) }}
         </small>
       </div>
-      <div class="rule-list">
-        @for (rule of draftRules(); track rule.eventType) {
-          <article class="notification-rule">
-            <label class="rule-toggle"
-              ><input
-                type="checkbox"
-                [checked]="rule.isEnabled"
-                (change)="setEnabled(rule.eventType, $any($event.target).checked)"
-              /><span
-                ><strong>{{ labels[rule.eventType] }}</strong
-                ><small>{{ descriptions[rule.eventType] }}</small></span
-              ></label
-            >
-            @if (usesOffset(rule)) {
-              <label class="field offset-field"
-                ><span>Anticipación</span
-                ><span class="number-with-unit"
-                  ><input
-                    type="number"
-                    min="0"
-                    max="8760"
-                    step="1"
-                    [value]="rule.offsetMinutes / 60"
-                    [disabled]="!rule.isEnabled"
-                    (change)="setOffsetHours(rule.eventType, $any($event.target).value)"
-                  /><span>horas</span></span
+      @for (group of ruleGroups(); track group.title) {
+        <h3 class="group-title">{{ group.title }}</h3>
+        <div class="rule-list">
+          @for (rule of group.rules; track rule.eventType) {
+            <article class="notification-rule">
+              <label class="rule-toggle"
+                ><input
+                  type="checkbox"
+                  [checked]="rule.isEnabled"
+                  (change)="setEnabled(rule.eventType, $any($event.target).checked)"
+                /><span
+                  ><strong>{{ labels[rule.eventType] }}</strong
+                  ><small>{{ descriptions[rule.eventType] }}</small></span
                 ></label
               >
-            }
-          </article>
+              @if (allowsWhatsapp(rule)) {
+                <label class="channel-toggle"
+                  ><input
+                    type="checkbox"
+                    [checked]="rule.isWhatsappEnabled"
+                    [disabled]="!rule.isEnabled"
+                    [attr.aria-label]="'Enviar también por WhatsApp: ' + labels[rule.eventType]"
+                    (change)="setWhatsappEnabled(rule.eventType, $any($event.target).checked)"
+                  /><span>WhatsApp</span></label
+                >
+              } @else {
+                <span class="channel-note">Solo app</span>
+              }
+            </article>
+          }
+        </div>
+      }
+
+      @if (draftSettings(); as settings) {
+        <h3 class="group-title">Horarios</h3>
+        <div class="schedule-grid">
+          <label class="field"
+            ><span>Resumen diario</span
+            ><input
+              type="time"
+              [value]="minuteToTime(settings.dailyDigestMinuteOfDay)"
+              (change)="setMinute('dailyDigestMinuteOfDay', $any($event.target).value)"
+          /></label>
+          <label class="rule-toggle business-days"
+            ><input
+              type="checkbox"
+              [checked]="settings.isDailyDigestBusinessDaysOnly"
+              (change)="setBusinessDaysOnly($any($event.target).checked)"
+            /><span
+              ><strong>Solo días hábiles</strong
+              ><small>Sin fines de semana ni feriados.</small></span
+            ></label
+          >
+          <label class="field"
+            ><span>Mensaje del día de garantía</span
+            ><input
+              type="time"
+              [value]="minuteToTime(settings.guaranteeBriefingMinuteOfDay)"
+              (change)="setMinute('guaranteeBriefingMinuteOfDay', $any($event.target).value)"
+          /></label>
+          <fieldset class="eve-window">
+            <legend>Víspera del remate</legend>
+            <label class="field"
+              ><span>Desde</span
+              ><input
+                type="time"
+                [value]="minuteToTime(settings.auctionEveStartMinute)"
+                (change)="setMinute('auctionEveStartMinute', $any($event.target).value)"
+            /></label>
+            <label class="field"
+              ><span>Hasta</span
+              ><input
+                type="time"
+                [value]="minuteToTime(settings.auctionEveEndMinute)"
+                (change)="setMinute('auctionEveEndMinute', $any($event.target).value)"
+            /></label>
+          </fieldset>
+        </div>
+        @if (!isEveWindowValid()) {
+          <p class="form-error inline-error" role="alert">
+            La víspera debe terminar después de empezar.
+          </p>
         }
-      </div>
+      }
+
+      <h3 class="group-title">Destinatarios del remate adjudicado</h3>
+      <p class="group-help">Reciben el aviso «Remate adjudicado» en la app y por WhatsApp.</p>
+      @if (activeUsers().length === 0) {
+        <p class="empty-state">No hay usuarios activos.</p>
+      } @else {
+        <ul class="recipient-list">
+          @for (user of activeUsers(); track user.id) {
+            <li>
+              <label class="rule-toggle"
+                ><input
+                  type="checkbox"
+                  [checked]="draftRecipientIds().has(user.id)"
+                  (change)="toggleRecipient(user.id, $any($event.target).checked)"
+                /><span
+                  ><strong>{{ user.name }}</strong
+                  ><small>{{
+                    user.whatsappPhone ? user.email : user.email + ' · sin WhatsApp registrado'
+                  }}</small></span
+                ></label
+              >
+            </li>
+          }
+        </ul>
+      }
+
       <div class="settings-actions">
         <p>Al publicar se crea una nueva versión y se regeneran los avisos pendientes.</p>
-        <button type="button" class="button primary" [disabled]="isSaving()" (click)="save()">
+        <button
+          type="button"
+          class="button primary"
+          [disabled]="isSaving() || !isEveWindowValid()"
+          (click)="save()"
+        >
           {{ isSaving() ? 'Publicando…' : 'Publicar cambios' }}
         </button>
       </div>

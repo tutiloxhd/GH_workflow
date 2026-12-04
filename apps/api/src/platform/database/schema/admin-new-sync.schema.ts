@@ -56,6 +56,10 @@ export const properties = mysqlTable(
     guaranteeWindowEnd: time('guarantee_window_end'),
     guaranteeReturnAt: utcDateTime('guarantee_return_at'),
     balancePaymentAt: utcDateTime('balance_payment_at'),
+    // Datos del remate para el postor (ADR 0017). Nombres de origen pendientes en admin_new.
+    minimumBidClp: decimal('minimum_bid_clp', { precision: 18, scale: 2 }),
+    maximumBidClp: decimal('maximum_bid_clp', { precision: 18, scale: 2 }),
+    auctionVideoUrl: varchar('auction_video_url', { length: 500 }),
     sourceUpdatedAt: utcDateTime('source_updated_at'),
     // SHA-256 de los valores de origen: permite detectar cambios sin alterar admin_new.
     sourceHash: char('source_hash', { length: 64 }),
@@ -69,6 +73,10 @@ export const properties = mysqlTable(
     check(
       'chk_properties_guarantee_amount',
       sql`${table.guaranteeAmount} IS NULL OR ${table.guaranteeAmount} >= 0`,
+    ),
+    check(
+      'chk_properties_bids',
+      sql`(${table.minimumBidClp} IS NULL OR ${table.minimumBidClp} >= 0) AND (${table.maximumBidClp} IS NULL OR ${table.maximumBidClp} >= 0)`,
     ),
   ],
 );

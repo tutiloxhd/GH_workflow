@@ -23,11 +23,14 @@ BEGIN
   START TRANSACTION;
 
 DELETE FROM push_deliveries;
+DELETE FROM whatsapp_messages;
 DELETE FROM notifications;
 DELETE FROM notification_jobs;
 DELETE FROM notification_outbox;
 DELETE FROM workflow_notification_rule_sets;
 DELETE FROM notification_rules;
+DELETE FROM notification_award_recipients;
+DELETE FROM notification_rule_set_settings;
 DELETE FROM notification_rule_sets;
 DELETE FROM task_evidence_photos;
 DELETE FROM task_evidence_submissions;

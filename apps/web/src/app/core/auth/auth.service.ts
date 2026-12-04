@@ -48,7 +48,11 @@ export class AuthService {
     }
   }
 
-  async updateProfile(profile: { readonly name: string; readonly email: string }): Promise<User> {
+  async updateProfile(profile: {
+    readonly name: string;
+    readonly email: string;
+    readonly whatsappPhone: string | null;
+  }): Promise<User> {
     const { user } = await firstValueFrom(this.http.put<UserEnvelope>('/api/auth/me', profile));
     this.user.set(user);
     return user;

@@ -5,9 +5,12 @@ import { findHolidayDayKeys } from '../../holidays/persistence/holidays-reposito
 import {
   CALENDAR_DAYS,
   computeDeadline,
+  computeTaskSchedule,
   type BusinessDates,
   type DeadlineCalendar,
   type DeadlineRule,
+  type TaskSchedule,
+  type TaskScheduleRules,
 } from '../domain/due-date.js';
 import {
   currentHolder,
@@ -106,6 +109,11 @@ export class WorkflowContext {
     return computeDeadline(rule, clockStart, this.dates, this.calendar);
   }
 
+  // Alerta y escalamiento de la tarea (ADR 0018); se miden igual que su plazo.
+  scheduleFor(rules: TaskScheduleRules, clockStart: Date): TaskSchedule {
+    return computeTaskSchedule(rules, clockStart, this.dates);
+  }
+
   get assignmentRegion(): string | null {
     return this.dates.assignmentRegion;
   }
@@ -175,11 +183,13 @@ export class WorkflowContext {
     for (const task of findTasksReadyToActivate(this.taskList, this.requirements)) {
       const assignment = await this.resolveAssignment(task.responsibleRole);
       const deadline = this.deadlineFor(task, this.now);
+      const schedule = this.scheduleFor(task, this.now);
       await this.changeTask(task.id, {
         status: 'READY',
         activatedAt: this.now,
         ...assignment,
         ...deadline,
+        ...schedule,
       });
       this.record({
         taskId: task.id,
@@ -203,8 +213,14 @@ export class WorkflowContext {
       (candidate) => isTaskWorkable(candidate.status) || candidate.status === 'SUSPENDED',
     )) {
       const deadline = this.deadlineFor(task, clockStart);
-      await this.changeTask(task.id, deadline);
-      if (deadline.dueAt?.getTime() !== task.dueAt?.getTime()) {
+      const schedule = this.scheduleFor(task, clockStart);
+      await this.changeTask(task.id, { ...deadline, ...schedule });
+      // Un cambio de alerta o escalamiento también regenera los avisos de la tarea.
+      if (
+        deadline.dueAt?.getTime() !== task.dueAt?.getTime() ||
+        schedule.alertAt?.getTime() !== task.alertAt?.getTime() ||
+        schedule.escalationAt?.getTime() !== task.escalationAt?.getTime()
+      ) {
         this.record({
           taskId: task.id,
           eventType: 'TASK_DUE_DATE_RECALCULATED',

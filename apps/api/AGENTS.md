@@ -23,7 +23,8 @@ src/
   platform/      capacidades técnicas compartidas: database (pool, esquema Drizzle, migrador), http, logging
   modules/       una carpeta por capacidad de negocio
     <módulo>/    http/ · application/ · domain/ · persistence/ (solo las capas que el módulo necesite)
-  entrypoints/   un archivo por proceso: api.ts, migrate.ts, sync.ts (sincronizador), create-admin.ts
+  entrypoints/   un archivo por proceso: api.ts, migrate.ts, sync.ts (sincronizador), create-admin.ts,
+                 notifications-worker.ts, notifications-scheduler.ts, whatsapp-send-test.ts
 test/            pruebas de integración (HTTP y base de datos)
 ```
 
@@ -37,9 +38,9 @@ test/            pruebas de integración (HTTP y base de datos)
 - Configuración en `.env` (ver `.env.example`); `.env` nunca se versiona.
 - `DB_NAME` es la base de desarrollo y `DB_TEST_NAME` la de pruebas; deben ser distintas entre sí y de `ADMIN_NEW_DB_NAME`.
 - Las bases se crean con `CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`.
-- `sql/workflow_mvp.sql` es una foto de la base del MVP (estructura, migraciones 0000–0004 registradas, roles, plantillas y usuarios de desarrollo) para levantar una base nueva sin correr migraciones ni seeds; guía en [LEVANTAR-PROYECTO.md](../../LEVANTAR-PROYECTO.md). Borra y recrea las tablas: solo en una base vacía y solo en desarrollo. Tras un cambio de esquema se regenera con `mysqldump`; la fuente de verdad sigue siendo el esquema Drizzle y `sql/migrations/`. `sql/schema.sql` es el modelo completo futuro y no se aplica.
+- `sql/workflow_mvp.sql` es una foto de la base del MVP (estructura, migraciones 0000–0020 registradas, roles, plantilla v1, reglas y usuarios de desarrollo) para levantar una base nueva sin correr migraciones ni seeds; guía en [LEVANTAR-PROYECTO.md](../../LEVANTAR-PROYECTO.md). Borra y recrea las tablas: solo en una base vacía y solo en desarrollo. Tras un cambio de esquema se regenera con `mysqldump`; la fuente de verdad sigue siendo el esquema Drizzle y `sql/migrations/`. `sql/schema.sql` es el modelo completo futuro y no se aplica.
 - Cambios de esquema: editar el esquema Drizzle → `npm run db:generate -- --name <descripcion>` → revisar el SQL generado en `sql/migrations/` → `npm run db:migrate`. No se edita una migración ya aplicada en un ambiente compartido.
-- Los seeds son SQL idempotente en `sql/seeds/`. Las plantillas publicadas son inmutables. Tras el reinicio local documentado en `docs/reinicio-plantilla-remate.md`, la plantilla base v1 viene de `0007` y la v2 de `0008` y la v3 activa de `0009`; `0005_notification_rules` se ejecuta después de crear ambas. Los seeds `0002`, `0004` y `0006` son históricos y no se reaplican tras ese reinicio. `0003_dev_synthetic_properties` es solo para desarrollo.
+- Los seeds son SQL idempotente en `sql/seeds/`. Las plantillas publicadas son inmutables. Desde la limpieza del 2026-12-03 (`docs/reinicio-plantilla-remate.md`) la única plantilla es `REMATE_JUDICIAL` v1, creada por `0011_workflow_template_remate_v1` (autónomo: tareas, alertas, reglas y configuración); se aplica después de `0001_roles`. Los seeds `0002` y `0004`–`0010` son históricos y no se reaplican. `0003_dev_synthetic_properties` es solo para desarrollo.
 - Cuidado con `INSERT IGNORE`: convierte errores en advertencias (por ejemplo, un número negativo en una columna `UNSIGNED` se guarda como 0). Cada seed termina con una consulta de verificación; revisar su resultado.
 - Las propiedades sintéticas usan `admin_new_id` desde 9000000001, por encima del máximo de `INT`, para no coincidir nunca con un id real de `admin_new`.
 - `admin_new` es un sistema externo: la aplicación solo lo lee, detrás de un adaptador (`modules/admin-new-sync/persistence/admin-new-source.ts`, sesión `READ ONLY`). Reglas de la sincronización: [ADR 0007](../../docs/adr/0007-sincronizacion-admin-new.md).
@@ -57,6 +58,8 @@ npm run lint
 npm test          # requiere MySQL local y la base DB_TEST_NAME creada
 npm run build
 ```
+
+Prueba real de WhatsApp (envía un mensaje al número de prueba; **solo con autorización del usuario**): `npm run whatsapp:send-test`.
 
 Otros: `npm run dev` (API con recarga), `npm run sync` (sincronizador cada `SYNC_INTERVAL_SECONDS`; `-- --once` para una sola ejecución), `npm run format`, `npm run db:generate`, `npm run db:migrate`.
 

@@ -117,13 +117,19 @@ export class AppShell {
 
   protected async openNotification(
     notificationId: number,
-    workflowId: number,
+    workflowId: number | null,
     taskId: number | null,
   ): Promise<void> {
     await this.notificationService.markRead(notificationId);
     this.isNotificationPanelOpen.set(false);
+    // Aviso de tarea → la tarea; aviso del remate → el remate; resumen diario → Mis tareas.
+    if (workflowId !== null && taskId === null) {
+      await this.router.navigate(['/workflows', workflowId]);
+      return;
+    }
     await this.router.navigate(['/mis-tareas'], {
-      queryParams: taskId === null ? undefined : { workflow: workflowId, task: taskId },
+      queryParams:
+        workflowId === null || taskId === null ? undefined : { workflow: workflowId, task: taskId },
     });
   }
 

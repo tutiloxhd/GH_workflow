@@ -60,7 +60,14 @@
                   <small>(tú)</small>
                 }
               </td>
-              <td class="user-email">{{ user.email }}</td>
+              <td class="user-email">
+                {{ user.email }}
+                <small class="user-phone">{{
+                  user.whatsappPhone
+                    ? 'WhatsApp ' + formatWhatsappPhone(user.whatsappPhone)
+                    : 'Sin WhatsApp'
+                }}</small>
+              </td>
               <td class="user-roles">{{ roleNames(user) }}</td>
               <td class="user-status">
                 <span class="status-pill" [class]="user.status.toLowerCase()">
@@ -70,6 +77,9 @@
               <td class="user-actions">
                 <button type="button" class="button link" (click)="userEditingRoles.set(user)">
                   Roles
+                </button>
+                <button type="button" class="button link" (click)="userEditingContact.set(user)">
+                  WhatsApp
                 </button>
                 @if (!isSelf(user)) {
                   <button type="button" class="button link" (click)="userChangingStatus.set(user)">
@@ -97,6 +107,14 @@
     [user]="user"
     (saved)="onUserSaved($event, 'Roles actualizados.')"
     (closed)="userEditingRoles.set(null)"
+  />
+}
+
+@if (userEditingContact(); as user) {
+  <app-edit-contact-dialog
+    [user]="user"
+    (saved)="onUserSaved($event, 'WhatsApp actualizado.')"
+    (closed)="userEditingContact.set(null)"
   />
 }
 

@@ -8,7 +8,14 @@ import {
 } from '@angular/core';
 import { NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { problemMessage, toApiProblem } from '../../core/api/api-problem';
-import { ROLE_CODES, ROLE_LABELS, type RoleCode, type User } from '../../core/users/user.model';
+import {
+  INVALID_WHATSAPP_PHONE_MESSAGE,
+  ROLE_CODES,
+  ROLE_LABELS,
+  WHATSAPP_PHONE_HINT,
+  type RoleCode,
+  type User,
+} from '../../core/users/user.model';
 import { UsersApiService } from '../../core/users/users-api.service';
 import { ModalDialog } from '../../shared/modal/modal-dialog';
 
@@ -72,6 +79,19 @@ const PASSWORD_VIOLATION_LABELS: Readonly<Record<string, string>> = {
           </span>
         </label>
 
+        <label class="field">
+          WhatsApp (opcional)
+          <input
+            type="tel"
+            inputmode="tel"
+            formControlName="whatsappPhone"
+            autocomplete="off"
+            maxlength="30"
+            aria-describedby="whatsapp-hint"
+          />
+          <span id="whatsapp-hint" class="field-hint">{{ phoneHint }}</span>
+        </label>
+
         <fieldset class="checkbox-list">
           <legend>Roles</legend>
           @for (role of roleCodes; track role) {
@@ -105,10 +125,12 @@ export class CreateUserDialog {
 
   protected readonly roleCodes = ROLE_CODES;
   protected readonly roleLabels = ROLE_LABELS;
+  protected readonly phoneHint = WHATSAPP_PHONE_HINT;
   protected readonly form = inject(NonNullableFormBuilder).group({
     name: ['', [Validators.required, Validators.maxLength(150)]],
     email: ['', [Validators.required, Validators.email, Validators.maxLength(190)]],
     password: ['', Validators.required],
+    whatsappPhone: ['', Validators.maxLength(30)],
   });
   protected readonly selectedRoles = signal<readonly RoleCode[]>([]);
   protected readonly isSubmitting = signal(false);
@@ -132,8 +154,10 @@ export class CreateUserDialog {
 
     this.isSubmitting.set(true);
     try {
+      const { whatsappPhone, ...account } = this.form.getRawValue();
       const user = await this.usersApi.create({
-        ...this.form.getRawValue(),
+        ...account,
+        whatsappPhone: whatsappPhone.trim() || null,
         roles: this.selectedRoles(),
       });
       this.created.emit(user);
@@ -142,7 +166,11 @@ export class CreateUserDialog {
       const problem = toApiProblem(error);
       const missing = problem.violations?.map((violation) => PASSWORD_VIOLATION_LABELS[violation]);
       this.errorMessage.set(
-        missing?.length ? `La contraseña necesita ${missing.join(', ')}.` : problemMessage(problem),
+        missing?.length
+          ? `La contraseña necesita ${missing.join(', ')}.`
+          : problem.code === 'VALIDATION_FAILED' && this.form.controls.whatsappPhone.value.trim()
+            ? `${INVALID_WHATSAPP_PHONE_MESSAGE} Revisa también los demás datos.`
+            : problemMessage(problem),
       );
     } finally {
       this.isSubmitting.set(false);

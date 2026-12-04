@@ -2,6 +2,7 @@ import { isDuplicateEntryError } from '../../../platform/database/database-error
 import { logger } from '../../../platform/logging/logger.js';
 import { fail, succeed, type Result } from '../../../platform/result.js';
 import { DEFAULT_NOTIFICATION_RULES } from '../../notifications/application/notification-rules.js';
+import { copyRuleSetConfiguration } from '../../notifications/application/rule-set-configuration.js';
 import type { WorkflowDependencies } from '../../workflow/application/workflow-dependencies.js';
 import { isAdmin, type Actor } from '../../workflow/domain/task-rules.js';
 import {
@@ -188,19 +189,29 @@ export async function publishTemplate(
     const issues = findPublicationIssues(await findTemplateTasks(transaction, templateId));
     if (issues.length > 0) return fail({ code: 'INVALID_TEMPLATE', issues });
 
-    const rules =
-      (previousActiveId === null
+    const previous =
+      previousActiveId === null
         ? null
-        : await findPublishedNotificationRules(transaction, previousActiveId)) ??
+        : await findPublishedNotificationRules(transaction, previousActiveId);
+    const rules =
+      previous?.rules ??
       DEFAULT_NOTIFICATION_RULES.map((rule) => ({
         eventType: rule.eventType,
         offsetMinutes: rule.offsetMinutes,
         isEnabled: rule.isEnabled ? 1 : 0,
+        isWhatsappEnabled: rule.isWhatsappEnabled ? 1 : 0,
       }));
 
     const now = dependencies.clock.now();
     await markTemplatePublished(transaction, templateId, actor.id, now);
-    await insertPublishedNotificationRules(transaction, templateId, actor.id, rules);
+    const ruleSetId = await insertPublishedNotificationRules(
+      transaction,
+      templateId,
+      actor.id,
+      rules,
+    );
+    // Horarios del resumen y la víspera, y destinatarios de adjudicación (ADR 0018).
+    await copyRuleSetConfiguration(transaction, previous?.ruleSetId ?? null, ruleSetId);
     logger.info('workflow_template.published', {
       templateId,
       previousActiveId,

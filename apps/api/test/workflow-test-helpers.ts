@@ -139,6 +139,8 @@ export async function assignStandardParticipants(
 
 // Evidencia válida y sintética para las tareas de la plantilla actual.
 export const SYNTHETIC_EVIDENCE: Readonly<Record<string, Record<string, unknown>>> = {
+  GUARANTEE_REVIEW: { decision: 'PARTICIPATE' },
+  PARTICIPATION_REVIEW: { decision: 'PARTICIPATE' },
   COLLECT_VALE_VISTA: { bank: 'Banco Sintético', valeVistaNumber: 'VV-0001', amountClp: 4200000 },
   DELIVER_TO_COURT_AND_RECORD_EVIDENCE: {
     deliveredOn: '2026-12-01',

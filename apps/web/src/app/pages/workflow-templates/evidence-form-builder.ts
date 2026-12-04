@@ -40,7 +40,8 @@ export function toFieldName(label: string, taken: readonly string[]): string {
   return name;
 }
 
-// Opciones escritas una por línea; conserva el valor de las que ya existían con la misma etiqueta.
+// Opciones escritas una por línea; conserva el valor y el efecto de las que ya existían con la
+// misma etiqueta.
 export function parseOptions(text: string, previous: readonly FieldOption[]): FieldOption[] {
   const labels = [...new Set(text.split('\n').map((line) => line.trim()))].filter(Boolean);
   const used: string[] = [];
@@ -49,7 +50,7 @@ export function parseOptions(text: string, previous: readonly FieldOption[]): Fi
     let value = existing?.value ?? (toCode(label, MAX_FIELD_NAME_LENGTH) || 'OPCION');
     for (let suffix = 2; used.includes(value); suffix++) value = `${value}_${String(suffix)}`;
     used.push(value);
-    return { value, label };
+    return existing?.effect ? { value, label, effect: existing.effect } : { value, label };
   });
 }
 
@@ -124,6 +125,19 @@ export function parseOptions(text: string, previous: readonly FieldOption[]): Fi
                   (change)="changeOptions(index, $any($event.target).value)"
                 ></textarea>
               </label>
+              <fieldset class="option-effects">
+                <legend>Al completar la tarea con esta opción</legend>
+                @for (option of field.options ?? []; track option.value) {
+                  <label class="builder-required">
+                    <input
+                      type="checkbox"
+                      [checked]="option.effect === 'SUSPEND_WORKFLOW'"
+                      (change)="setOptionEffect(index, option.value, $any($event.target).checked)"
+                    />
+                    «{{ option.label }}» suspende el workflow
+                  </label>
+                }
+              </fieldset>
             }
             <div class="builder-actions">
               <span class="field-hint">Dato: {{ field.name }}</span>
@@ -197,6 +211,18 @@ export function parseOptions(text: string, previous: readonly FieldOption[]): Fi
       min-height: 42px;
       font-size: 0.8125rem;
     }
+    .option-effects {
+      display: grid;
+      gap: 2px;
+      margin: 0;
+      padding: 0;
+      border: 0;
+    }
+    .option-effects legend {
+      margin-bottom: 4px;
+      font-size: 0.8125rem;
+      font-weight: 650;
+    }
     .builder-actions {
       display: flex;
       flex-wrap: wrap;
@@ -267,6 +293,19 @@ export class EvidenceFormBuilder {
     const field = this.fields()[index];
     if (!field) return;
     this.update(index, { options: parseOptions(text, field.options ?? []) });
+  }
+
+  // «No participa» suspende el workflow al completar la tarea (ADR 0018).
+  protected setOptionEffect(index: number, value: string, suspends: boolean): void {
+    const field = this.fields()[index];
+    if (!field) return;
+    this.update(index, {
+      options: (field.options ?? []).map((option) => {
+        if (option.value !== value) return option;
+        const { effect: _previous, ...plain } = option;
+        return suspends ? { ...plain, effect: 'SUSPEND_WORKFLOW' as const } : plain;
+      }),
+    });
   }
 
   protected move(index: number, offset: -1 | 1): void {

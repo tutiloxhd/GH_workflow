@@ -129,9 +129,9 @@ function serializeDates(
   changedDates: Partial<BusinessDates>,
 ): Partial<Record<keyof BusinessDates, string | null>> {
   return Object.fromEntries(
-    (Object.keys(changedDates) as (keyof BusinessDates)[]).map((field) => [
-      field,
-      dates[field]?.toISOString() ?? null,
-    ]),
+    (Object.keys(changedDates) as (keyof BusinessDates)[]).map((field) => {
+      const value = dates[field];
+      return [field, value instanceof Date ? value.toISOString() : value];
+    }),
   );
 }

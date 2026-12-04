@@ -15,7 +15,7 @@ CREATE TABLE `task_evidence_photos` (
   CONSTRAINT `chk_task_evidence_photos_mime` CHECK (`mime_type` IN ('image/jpeg', 'image/png', 'image/webp'))
 );
 --> statement-breakpoint
-ALTER TABLE `notification_rules` DROP CONSTRAINT IF EXISTS `chk_notification_rules_trigger`;
+ALTER TABLE `notification_rules` DROP CONSTRAINT `chk_notification_rules_trigger`;
 --> statement-breakpoint
 ALTER TABLE `notification_rules` ADD CONSTRAINT `chk_notification_rules_trigger`
   CHECK (`event_type` IN ('TASK_ASSIGNED', 'TASK_REMINDER', 'TASK_ESCALATION', 'TASK_OVERDUE', 'TASK_COMPLETED', 'EVIDENCE_SUBMITTED', 'WORKFLOW_SUSPENDED', 'WORKFLOW_RESUMED', 'WORKFLOW_CANCELLED', 'WORKFLOW_REPROGRAMMED'));

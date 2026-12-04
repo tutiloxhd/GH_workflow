@@ -8,6 +8,7 @@ export const toUserResponse = (user: UserAccount) => ({
   rut: user.rut,
   regionId: user.regionId,
   regionName: user.regionName,
+  whatsappPhone: user.whatsappPhone,
   status: user.status,
   roles: user.roles,
   createdAt: user.createdAt.toISOString(),

@@ -5,15 +5,32 @@ import { z } from 'zod';
 // formulario guardado usan el inicial de su código (DEFAULT_EVIDENCE_FORMS). Una sola definición
 // sirve para validar en la API y para que el frontend dibuje el formulario.
 
-export const EVIDENCE_FIELD_TYPES = ['TEXT', 'LONG_TEXT', 'DATE', 'AMOUNT_CLP', 'INTEGER', 'CHOICE'] as const;
+export const EVIDENCE_FIELD_TYPES = [
+  'TEXT',
+  'LONG_TEXT',
+  'DATE',
+  'AMOUNT_CLP',
+  'INTEGER',
+  'CHOICE',
+] as const;
 export type EvidenceFieldType = (typeof EVIDENCE_FIELD_TYPES)[number];
+
+// Efecto de elegir una opción al completar la tarea (ADR 0018): «No participa» suspende el workflow.
+export const CHOICE_OPTION_EFFECTS = ['SUSPEND_WORKFLOW'] as const;
+export type ChoiceOptionEffect = (typeof CHOICE_OPTION_EFFECTS)[number];
+
+export interface ChoiceOption {
+  readonly value: string;
+  readonly label: string;
+  readonly effect?: ChoiceOptionEffect;
+}
 
 export interface EvidenceField {
   readonly name: string;
   readonly label: string;
   readonly type: EvidenceFieldType;
   readonly isRequired: boolean;
-  readonly options?: readonly { readonly value: string; readonly label: string }[];
+  readonly options?: readonly ChoiceOption[];
 }
 
 export interface EvidenceForm {
@@ -78,6 +95,7 @@ export const FIELD_NAME_PATTERN = /^[a-z][a-zA-Z0-9]*$/;
 const optionSchema = z.strictObject({
   value: z.string().trim().min(1).max(MAX_FIELD_NAME_LENGTH),
   label: z.string().trim().min(1).max(MAX_FIELD_LABEL_LENGTH),
+  effect: z.enum(CHOICE_OPTION_EFFECTS).optional(),
 });
 
 // Definición de un formulario tal como llega del editor o se lee de la base.
@@ -140,9 +158,20 @@ export function resolveEvidenceForm(taskCode: string, stored: unknown): Evidence
 export function toEvidenceForm(form: z.output<typeof evidenceFormSchema>): EvidenceForm | null {
   if (form.fields.length === 0 && !form.requiresPhoto) return null;
   return {
-    fields: form.fields.map(({ options, ...field }) => (options ? { ...field, options } : field)),
+    fields: form.fields.map(({ options, ...field }) =>
+      options
+        ? {
+            ...field,
+            options: options.map(({ effect, ...option }) =>
+              effect ? { ...option, effect } : option,
+            ),
+          }
+        : field,
+    ),
     ...(form.requiresPhoto === undefined ? {} : { requiresPhoto: form.requiresPhoto }),
-    ...(form.notifyLegalOnSubmit === undefined ? {} : { notifyLegalOnSubmit: form.notifyLegalOnSubmit }),
+    ...(form.notifyLegalOnSubmit === undefined
+      ? {}
+      : { notifyLegalOnSubmit: form.notifyLegalOnSubmit }),
   };
 }
 
@@ -186,4 +215,19 @@ export function evidenceSchemaFor(
     hasAuctionResultFields(form)
     ? schema.superRefine(refineAuctionResult)
     : schema;
+}
+
+// Opción elegida que suspende el workflow al completar la tarea, si la hay.
+export function findSuspendingChoice(
+  form: EvidenceForm | null,
+  formData: Readonly<Record<string, unknown>>,
+): { readonly field: EvidenceField; readonly option: ChoiceOption } | null {
+  for (const field of form?.fields ?? []) {
+    const option = field.options?.find(
+      (candidate) =>
+        candidate.effect === 'SUSPEND_WORKFLOW' && candidate.value === formData[field.name],
+    );
+    if (option) return { field, option };
+  }
+  return null;
 }

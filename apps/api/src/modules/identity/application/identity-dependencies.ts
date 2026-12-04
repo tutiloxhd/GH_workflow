@@ -7,7 +7,8 @@ export type IdentityAuditEvent =
   | 'identity.roles_replaced'
   | 'identity.user_activated'
   | 'identity.user_deactivated'
-  | 'identity.profile_updated';
+  | 'identity.profile_updated'
+  | 'identity.contact_updated';
 
 export interface IdentityDependencies {
   readonly database: Database;

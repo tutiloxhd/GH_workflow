@@ -1,7 +1,11 @@
 import { and, asc, count, desc, eq, inArray, max, ne, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/mysql-core';
 import type { DatabaseExecutor } from '../../../platform/database/database.js';
-import type { DeadlineDayKind } from '../../workflow/domain/due-date.js';
+import type {
+  DeadlineDayKind,
+  DueReference,
+  ScheduleRule,
+} from '../../workflow/domain/due-date.js';
 import { resolveEvidenceForm } from '../../workflow/domain/evidence-forms.js';
 import { users } from '../../../platform/database/schema/identity.schema.js';
 import {
@@ -189,6 +193,11 @@ export async function findTemplateTasks(
       diagramX: taskDefinitions.diagramX,
       diagramY: taskDefinitions.diagramY,
       evidenceForm: taskDefinitions.evidenceForm,
+      alertReference: taskDefinitions.alertReference,
+      alertOffsetMinutes: taskDefinitions.alertOffsetMinutes,
+      escalationReference: taskDefinitions.escalationReference,
+      escalationOffsetMinutes: taskDefinitions.escalationOffsetMinutes,
+      allowsSos: taskDefinitions.allowsSos,
     })
     .from(taskDefinitions)
     .where(eq(taskDefinitions.workflowTemplateId, templateId))
@@ -224,8 +233,17 @@ export async function findTemplateTasks(
         : { x: definition.diagramX, y: definition.diagramY },
     // Se entrega el formulario vigente: al copiar una versión heredada queda guardado.
     evidenceForm: resolveEvidenceForm(definition.code, definition.evidenceForm),
+    alert: scheduleRule(definition.alertReference, definition.alertOffsetMinutes),
+    escalation: scheduleRule(definition.escalationReference, definition.escalationOffsetMinutes),
+    allowsSos: definition.allowsSos,
   }));
 }
+
+const scheduleRule = (
+  reference: DueReference | null,
+  offsetMinutes: number | null,
+): ScheduleRule | null =>
+  reference === null || offsetMinutes === null ? null : { reference, offsetMinutes };
 
 // Reemplaza todas las tareas de un borrador. Un borrador no tiene workflows, así que es seguro.
 export async function replaceTemplateTasks(
@@ -252,6 +270,11 @@ export async function replaceTemplateTasks(
       diagramY: task.position?.y ?? null,
       // Un formulario vacío se guarda como tal para no volver al inicial del código.
       evidenceForm: task.evidenceForm ?? { fields: [] },
+      alertReference: task.alert?.reference ?? null,
+      alertOffsetMinutes: task.alert?.offsetMinutes ?? null,
+      escalationReference: task.escalation?.reference ?? null,
+      escalationOffsetMinutes: task.escalation?.offsetMinutes ?? null,
+      allowsSos: task.allowsSos,
     })),
   );
   const inserted = await executor
@@ -350,13 +373,14 @@ export interface NotificationRuleCopy {
   readonly eventType: (typeof notificationRules.$inferSelect)['trigger'];
   readonly offsetMinutes: number;
   readonly isEnabled: number;
+  readonly isWhatsappEnabled: number;
 }
 
 // Reglas de notificación publicadas más recientes de una plantilla, o null si no tiene.
 export async function findPublishedNotificationRules(
   executor: DatabaseExecutor,
   templateId: number,
-): Promise<NotificationRuleCopy[] | null> {
+): Promise<{ readonly ruleSetId: number; readonly rules: NotificationRuleCopy[] } | null> {
   const [ruleSet] = await executor
     .select({ id: notificationRuleSets.id })
     .from(notificationRuleSets)
@@ -369,15 +393,17 @@ export async function findPublishedNotificationRules(
     .orderBy(desc(notificationRuleSets.version))
     .limit(1);
   if (!ruleSet) return null;
-  return executor
+  const rules = await executor
     .select({
       eventType: notificationRules.trigger,
       offsetMinutes: notificationRules.offsetMinutes,
       isEnabled: notificationRules.isEnabled,
+      isWhatsappEnabled: notificationRules.isWhatsappEnabled,
     })
     .from(notificationRules)
     .where(eq(notificationRules.ruleSetId, ruleSet.id))
     .orderBy(asc(notificationRules.id));
+  return { ruleSetId: ruleSet.id, rules };
 }
 
 // Crea el conjunto de reglas publicado de una plantilla recién publicada.
@@ -386,7 +412,7 @@ export async function insertPublishedNotificationRules(
   templateId: number,
   actorUserId: number,
   rules: readonly NotificationRuleCopy[],
-): Promise<void> {
+): Promise<number> {
   const [latest] = await executor
     .select({ version: max(notificationRuleSets.version) })
     .from(notificationRuleSets)
@@ -401,13 +427,16 @@ export async function insertPublishedNotificationRules(
     })
     .$returningId();
   if (!created) throw new Error('No se pudo crear el conjunto de reglas de notificación');
-  if (rules.length === 0) return;
-  await executor.insert(notificationRules).values(
-    rules.map((rule) => ({
-      ruleSetId: created.id,
-      trigger: rule.eventType,
-      offsetMinutes: rule.offsetMinutes,
-      isEnabled: rule.isEnabled,
-    })),
-  );
+  if (rules.length > 0) {
+    await executor.insert(notificationRules).values(
+      rules.map((rule) => ({
+        ruleSetId: created.id,
+        trigger: rule.eventType,
+        offsetMinutes: rule.offsetMinutes,
+        isEnabled: rule.isEnabled,
+        isWhatsappEnabled: rule.isWhatsappEnabled,
+      })),
+    );
+  }
+  return created.id;
 }

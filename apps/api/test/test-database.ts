@@ -1,9 +1,18 @@
 import { parseEnv } from '../src/config/env.js';
 import { connectDatabase, type Database } from '../src/platform/database/database.js';
 
+const WHATSAPP_VARIABLES = [
+  'ULTRAMSG_INSTANCE_ID',
+  'ULTRAMSG_TOKEN',
+  'WHATSAPP_TEST_MODE',
+  'WHATSAPP_TEST_RECIPIENT',
+] as const;
+
 // Las pruebas de integración usan una base propia (DB_TEST_NAME), nunca la de desarrollo ni admin_new.
 export function connectTestDatabase(): Database {
   process.loadEnvFile('.env');
+  // Las pruebas nunca usan el canal WhatsApp real: se ignoran las credenciales de UltraMsg.
+  for (const name of WHATSAPP_VARIABLES) Reflect.deleteProperty(process.env, name);
   const env = parseEnv(process.env);
   const testDatabaseName = process.env.DB_TEST_NAME;
 

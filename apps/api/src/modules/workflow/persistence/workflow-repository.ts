@@ -81,6 +81,8 @@ export async function findPropertyDates(
       guaranteePaymentAt: properties.guaranteePaymentAt,
       guaranteeReturnAt: properties.guaranteeReturnAt,
       balancePaymentAt: properties.balancePaymentAt,
+      guaranteeWindowStart: properties.guaranteeWindowStart,
+      guaranteeWindowEnd: properties.guaranteeWindowEnd,
       assignmentRegion: properties.assignmentRegion,
       auctionMode: properties.auctionMode,
     })
@@ -425,13 +427,20 @@ export interface TaskRecord {
   readonly dueOffsetMinutes: number;
   readonly dueAt: Date | null;
   readonly dueReferenceAt: Date | null;
+  readonly alertReference: DueReference | null;
+  readonly alertOffsetMinutes: number | null;
+  readonly escalationReference: DueReference | null;
+  readonly escalationOffsetMinutes: number | null;
+  readonly alertAt: Date | null;
+  readonly escalationAt: Date | null;
+  readonly allowsSos: boolean;
   readonly activatedAt: Date | null;
   readonly startedAt: Date | null;
   readonly completedAt: Date | null;
   readonly completedBy: number | null;
 }
 
-// Materializa las tareas de la plantilla, con una copia editable del plazo de cada una.
+// Materializa las tareas de la plantilla, con una copia editable del plazo y de los avisos.
 export async function insertTasksFromTemplate(
   executor: DatabaseExecutor,
   workflowId: number,
@@ -440,8 +449,10 @@ export async function insertTasksFromTemplate(
   await executor.execute(sql`
     INSERT INTO task_instances
       (workflow_instance_id, task_definition_id, status, due_reference, due_offset_days,
-       due_offset_minutes)
-    SELECT ${workflowId}, id, 'BLOCKED', due_reference, due_offset_days, due_offset_minutes
+       due_offset_minutes, alert_reference, alert_offset_minutes, escalation_reference,
+       escalation_offset_minutes)
+    SELECT ${workflowId}, id, 'BLOCKED', due_reference, due_offset_days, due_offset_minutes,
+           alert_reference, alert_offset_minutes, escalation_reference, escalation_offset_minutes
       FROM task_definitions
      WHERE workflow_template_id = ${templateId}`);
 }
@@ -491,6 +502,13 @@ export async function findWorkflowTasks(
       dueOffsetMinutes: taskInstances.dueOffsetMinutes,
       dueAt: taskInstances.dueAt,
       dueReferenceAt: taskInstances.dueReferenceAt,
+      alertReference: taskInstances.alertReference,
+      alertOffsetMinutes: taskInstances.alertOffsetMinutes,
+      escalationReference: taskInstances.escalationReference,
+      escalationOffsetMinutes: taskInstances.escalationOffsetMinutes,
+      alertAt: taskInstances.alertAt,
+      escalationAt: taskInstances.escalationAt,
+      allowsSos: taskDefinitions.allowsSos,
       activatedAt: taskInstances.activatedAt,
       startedAt: taskInstances.startedAt,
       completedAt: taskInstances.completedAt,
@@ -512,6 +530,8 @@ export type TaskChanges = Partial<{
   dueOffsetMinutes: number;
   dueAt: Date | null;
   dueReferenceAt: Date | null;
+  alertAt: Date | null;
+  escalationAt: Date | null;
   activatedAt: Date;
   startedAt: Date;
   completedAt: Date;
@@ -540,6 +560,21 @@ export async function findTaskEvidenceDefinition(
     .innerJoin(taskDefinitions, eq(taskDefinitions.id, taskInstances.taskDefinitionId))
     .where(eq(taskInstances.id, taskId));
   return task ?? null;
+}
+
+// Datos del formulario de evidencia vigente de una tarea; null si no tiene.
+export async function findTaskEvidenceData(
+  executor: DatabaseExecutor,
+  taskId: number,
+): Promise<Readonly<Record<string, unknown>> | null> {
+  const [evidence] = await executor
+    .select({ formData: taskEvidenceSubmissions.formData })
+    .from(taskEvidenceSubmissions)
+    .where(eq(taskEvidenceSubmissions.taskInstanceId, taskId));
+  const formData = evidence?.formData;
+  return formData && typeof formData === 'object' && !Array.isArray(formData)
+    ? (formData as Record<string, unknown>)
+    : null;
 }
 
 // Formularios guardados (sin resolver) de las tareas de una plantilla, por definición.

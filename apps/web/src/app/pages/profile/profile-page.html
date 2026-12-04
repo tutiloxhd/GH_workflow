@@ -14,6 +14,10 @@
       <input type="email" formControlName="email" autocomplete="email" maxlength="190" [attr.aria-invalid]="form.controls.email.touched && form.controls.email.invalid" />
       @if (form.controls.email.touched && form.controls.email.invalid) { <small>Ingresa un correo válido.</small> }
     </label>
+    <label>WhatsApp
+      <input type="tel" inputmode="tel" formControlName="whatsappPhone" autocomplete="tel" maxlength="30" aria-describedby="profile-phone-hint" />
+      <span id="profile-phone-hint" class="profile-hint">{{ phoneHint }} Aquí te llegan los avisos del remate.</span>
+    </label>
     @if (user(); as currentUser) {
       <div class="profile-details">
         <span>RUT: {{ currentUser.rut || 'No registrado' }}</span>

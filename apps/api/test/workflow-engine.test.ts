@@ -29,15 +29,14 @@ import {
 const TASK_ORDER = [
   'ACCEPT_PROPERTY',
   'ASSIGN_MANAGER_AND_BIDDER',
-  'LEGAL_REVIEW',
-  'GENERATE_VALE_VISTA_LETTER',
+  'GUARANTEE_REVIEW',
+  'GENERATE_VALE_VISTA_LETTER_AND_FORM',
   'SEND_LETTER_TO_GENERAL_MANAGER',
   'SEND_LETTER_TO_BANK',
-  'PREPARE_SUBMISSION_FORM',
   'COLLECT_VALE_VISTA',
   'CONSIGN_GUARANTEE',
   'DELIVER_TO_COURT_AND_RECORD_EVIDENCE',
-  'FINAL_LEGAL_REVIEW',
+  'PARTICIPATION_REVIEW',
   'PREPARE_PARTICIPATION_AND_ALERTS',
   'PARTICIPATE_AND_RECORD_RESULT',
 ];
@@ -146,9 +145,8 @@ describe('motor del workflow', () => {
 
     expect(statusesOf(after)).toMatchObject({
       ASSIGN_MANAGER_AND_BIDDER: 'COMPLETED',
-      LEGAL_REVIEW: 'READY',
-      GENERATE_VALE_VISTA_LETTER: 'BLOCKED',
-      PREPARE_SUBMISSION_FORM: 'BLOCKED',
+      GUARANTEE_REVIEW: 'READY',
+      GENERATE_VALE_VISTA_LETTER_AND_FORM: 'BLOCKED',
       SEND_LETTER_TO_GENERAL_MANAGER: 'BLOCKED',
     });
     expect(after.tasks.filter((task) => task.status === 'READY')).toHaveLength(1);
@@ -158,20 +156,17 @@ describe('motor del workflow', () => {
     const workflow = await startAndAssign();
     for (const code of [
       'ASSIGN_MANAGER_AND_BIDDER',
-      'LEGAL_REVIEW',
-      'GENERATE_VALE_VISTA_LETTER',
+      'GUARANTEE_REVIEW',
+      'GENERATE_VALE_VISTA_LETTER_AND_FORM',
       'SEND_LETTER_TO_GENERAL_MANAGER',
-      'SEND_LETTER_TO_BANK',
     ]) {
       expect((await completeByCode(workflow.id, code)).status).toBe(200);
     }
     const before = await getWorkflow(context, cast, workflow.id);
-    expect(taskOf(before, 'PREPARE_SUBMISSION_FORM').status).toBe('READY');
+    expect(taskOf(before, 'SEND_LETTER_TO_BANK').status).toBe('READY');
     expect(taskOf(before, 'COLLECT_VALE_VISTA').status).toBe('BLOCKED');
 
-    const after = workflowOf(
-      await completeByCode(workflow.id, 'PREPARE_SUBMISSION_FORM', cast.cookies.manager),
-    );
+    const after = workflowOf(await completeByCode(workflow.id, 'SEND_LETTER_TO_BANK'));
     expect(taskOf(after, 'COLLECT_VALE_VISTA').status).toBe('READY');
     expect(after.tasks.filter((task) => task.status === 'READY')).toHaveLength(1);
   });
@@ -209,24 +204,24 @@ describe('motor del workflow', () => {
       (event) => event.eventType,
     );
     expect(types[0]).toBe('WORKFLOW_CREATED');
-    expect(types.filter((type) => type === 'TASK_COMPLETED')).toHaveLength(13);
-    expect(types.filter((type) => type === 'TASK_ACTIVATED')).toHaveLength(13);
+    expect(types.filter((type) => type === 'TASK_COMPLETED')).toHaveLength(12);
+    expect(types.filter((type) => type === 'TASK_ACTIVATED')).toHaveLength(12);
     expect(types.at(-1)).toBe('WORKFLOW_COMPLETED');
   });
 
   it('solo el responsable, su suplente o un admin pueden trabajar una tarea', async () => {
     const workflow = await startAndAssign();
-    await advanceUntilReady(workflow.id, 'PREPARE_SUBMISSION_FORM');
+    await advanceUntilReady(workflow.id, 'COLLECT_VALE_VISTA');
     const formTaskId = taskOf(
       await getWorkflow(context, cast, workflow.id),
-      'PREPARE_SUBMISSION_FORM',
+      'COLLECT_VALE_VISTA',
     ).id;
 
     expect(await completeAs(context, cast.cookies.bidder, formTaskId)).toMatchObject({
       status: 403,
       body: { code: 'FORBIDDEN' },
     });
-    expect((await completeAs(context, cast.cookies.admin, formTaskId)).status).toBe(200);
+    expect((await completeByCode(workflow.id, 'COLLECT_VALE_VISTA')).status).toBe(200);
     expect(await completeAs(context, cast.cookies.admin, formTaskId)).toMatchObject({
       status: 409,
       body: { code: 'TASK_NOT_OPEN' },
@@ -235,10 +230,10 @@ describe('motor del workflow', () => {
 
   it('cuando el suplente actúa pasa a ser titular del rol en todo el workflow', async () => {
     const workflow = await startAndAssign();
-    await advanceUntilReady(workflow.id, 'PREPARE_SUBMISSION_FORM');
+    await advanceUntilReady(workflow.id, 'COLLECT_VALE_VISTA');
     const formTaskId = taskOf(
       await getWorkflow(context, cast, workflow.id),
-      'PREPARE_SUBMISSION_FORM',
+      'COLLECT_VALE_VISTA',
     ).id;
 
     const response = await callApi(context, 'POST', `/api/tasks/${formTaskId}/start`, {
@@ -247,7 +242,7 @@ describe('motor del workflow', () => {
     expect(response.status).toBe(200);
 
     const after = await getWorkflow(context, cast, workflow.id);
-    expect(taskOf(after, 'PREPARE_SUBMISSION_FORM')).toMatchObject({
+    expect(taskOf(after, 'COLLECT_VALE_VISTA')).toMatchObject({
       status: 'IN_PROGRESS',
       assignee: { id: cast.backupManager.id },
       backup: null,
@@ -263,11 +258,12 @@ describe('motor del workflow', () => {
 
     // Las tareas futuras del rol se asignan al nuevo titular cuando se activan.
     expect(
-      (await completeByCode(workflow.id, 'PREPARE_SUBMISSION_FORM', cast.cookies.backupManager))
-        .status,
+      (await completeByCode(workflow.id, 'COLLECT_VALE_VISTA', cast.cookies.backupManager)).status,
     ).toBe(200);
+    expect((await completeByCode(workflow.id, 'CONSIGN_GUARANTEE')).status).toBe(200);
     expect(
-      taskOf(await getWorkflow(context, cast, workflow.id), 'COLLECT_VALE_VISTA').assignee?.id,
+      taskOf(await getWorkflow(context, cast, workflow.id), 'DELIVER_TO_COURT_AND_RECORD_EVIDENCE')
+        .assignee?.id,
     ).toBe(cast.backupManager.id);
   });
 
@@ -291,7 +287,7 @@ describe('motor del workflow', () => {
         WHERE workflow_instance_id = ? AND event_type = 'TASK_ACTIVATED'`,
       [workflow.id],
     );
-    // Aceptación y asignación se activan al inicio; la revisión legal es la única sucesora.
+    // Aceptación y asignación se activan al inicio; la revisión de garantía es la única sucesora.
     expect(rows[0]?.total).toBe(3);
   });
 
@@ -313,11 +309,10 @@ describe('motor del workflow', () => {
       const workflow = await startAndAssign();
       for (const code of [
         'ASSIGN_MANAGER_AND_BIDDER',
-        'LEGAL_REVIEW',
-        'GENERATE_VALE_VISTA_LETTER',
+        'GUARANTEE_REVIEW',
+        'GENERATE_VALE_VISTA_LETTER_AND_FORM',
         'SEND_LETTER_TO_GENERAL_MANAGER',
         'SEND_LETTER_TO_BANK',
-        'PREPARE_SUBMISSION_FORM',
       ]) {
         await completeByCode(workflow.id, code);
       }
@@ -440,11 +435,11 @@ describe('motor del workflow', () => {
       const { workflowId, taskId } = await workflowAtCollectValeVista();
       const withoutForm = taskOf(
         await getWorkflow(context, cast, workflowId),
-        'PREPARE_SUBMISSION_FORM',
+        'SEND_LETTER_TO_BANK',
       );
 
       expect(
-        (await submitEvidenceAs(context, cast.cookies.manager, withoutForm.id, { any: 1 })).body,
+        (await submitEvidenceAs(context, cast.cookies.admin, withoutForm.id, { any: 1 })).body,
       ).toMatchObject({ code: 'EVIDENCE_NOT_APPLICABLE' });
       expect(
         (
@@ -533,14 +528,11 @@ describe('motor del workflow', () => {
 
   describe('suspensión', () => {
     it('sin nueva fecha suspende el workflow y sus tareas; reanudar exige la fecha', async () => {
+      // «Asignar gestor y postor» es la tarea con plazo desde su activación.
       const workflow = await startAndAssign();
-      await advanceUntilReady(workflow.id, 'PREPARE_SUBMISSION_FORM');
-      const formTaskId = taskOf(
-        await getWorkflow(context, cast, workflow.id),
-        'PREPARE_SUBMISSION_FORM',
-      ).id;
+      const formTaskId = taskOf(workflow, 'ASSIGN_MANAGER_AND_BIDDER').id;
       await callApi(context, 'POST', `/api/tasks/${formTaskId}/start`, {
-        sessionCookie: cast.cookies.manager,
+        sessionCookie: cast.cookies.admin,
       });
 
       expect(
@@ -560,10 +552,8 @@ describe('motor del workflow', () => {
       );
       expect(suspended.status).toBe('SUSPENDED');
       expect(statusesOf(suspended)).toMatchObject({
-        ASSIGN_MANAGER_AND_BIDDER: 'COMPLETED',
-        GENERATE_VALE_VISTA_LETTER: 'COMPLETED',
-        PREPARE_SUBMISSION_FORM: 'SUSPENDED',
-        SEND_LETTER_TO_BANK: 'COMPLETED',
+        ACCEPT_PROPERTY: 'COMPLETED',
+        ASSIGN_MANAGER_AND_BIDDER: 'SUSPENDED',
       });
       expect((await completeAs(context, cast.cookies.admin, formTaskId)).body).toMatchObject({
         code: 'WORKFLOW_NOT_ACTIVE',
@@ -592,11 +582,11 @@ describe('motor del workflow', () => {
       );
       expect(resumed).toMatchObject({ status: 'ACTIVE', auctionAt: '2026-12-20T13:00:00.000Z' });
       expect(statusesOf(resumed)).toMatchObject({
-        GENERATE_VALE_VISTA_LETTER: 'COMPLETED',
-        PREPARE_SUBMISSION_FORM: 'IN_PROGRESS',
+        ACCEPT_PROPERTY: 'COMPLETED',
+        ASSIGN_MANAGER_AND_BIDDER: 'IN_PROGRESS',
       });
       // El plazo desde la activación vuelve a correr desde la reanudación (12 nov 14:00 UTC).
-      expect(taskOf(resumed, 'PREPARE_SUBMISSION_FORM').dueAt).toBe('2026-11-17T14:00:00.000Z');
+      expect(taskOf(resumed, 'ASSIGN_MANAGER_AND_BIDDER').dueAt).toBe('2026-11-17T14:00:00.000Z');
     });
 
     it('con nueva fecha el workflow sigue activo, se reprograma y las completadas no cambian', async () => {
@@ -619,7 +609,8 @@ describe('motor del workflow', () => {
       expect(taskOf(after, 'ASSIGN_MANAGER_AND_BIDDER').dueAt).toBe(
         taskOf(before, 'ASSIGN_MANAGER_AND_BIDDER').dueAt,
       );
-      expect(taskOf(after, 'LEGAL_REVIEW').dueAt).toBe('2026-11-17T13:00:00.000Z');
+      // La propiedad sintética no trae horario de garantía: la revisión queda sin vencimiento.
+      expect(taskOf(after, 'GUARANTEE_REVIEW')).toMatchObject({ status: 'READY', dueAt: null });
 
       const [rows] = await context.database.pool.query<RowDataPacket[]>(
         `SELECT origin, status, previous_auction_at AS previousAuctionAt, new_auction_at AS newAuctionAt
@@ -687,7 +678,8 @@ describe('motor del workflow', () => {
       dueOffsetMinutes: 0,
     });
     const [rows] = await context.database.pool.query<RowDataPacket[]>(
-      `SELECT DISTINCT due_reference AS dueReference, due_offset_days AS days FROM task_definitions`,
+      `SELECT DISTINCT due_reference AS dueReference, due_offset_days AS days
+         FROM task_definitions WHERE code = 'ASSIGN_MANAGER_AND_BIDDER'`,
     );
     expect(rows).toEqual([{ dueReference: 'TASK_ACTIVATED_AT', days: 3 }]);
 
@@ -717,7 +709,7 @@ describe('motor del workflow', () => {
 
   it('«mis tareas» muestra las del titular y las del suplente, y el detalle se restringe a participantes', async () => {
     const workflow = await startAndAssign();
-    await advanceUntilReady(workflow.id, 'PREPARE_SUBMISSION_FORM');
+    await advanceUntilReady(workflow.id, 'COLLECT_VALE_VISTA');
 
     const mine = async (cookie: string) =>
       (
@@ -727,10 +719,10 @@ describe('motor del workflow', () => {
       ).tasks;
 
     expect(await mine(cast.cookies.manager)).toEqual([
-      expect.objectContaining({ code: 'PREPARE_SUBMISSION_FORM', role: 'ASSIGNEE' }),
+      expect.objectContaining({ code: 'COLLECT_VALE_VISTA', role: 'ASSIGNEE' }),
     ]);
     expect(await mine(cast.cookies.backupManager)).toEqual([
-      expect.objectContaining({ code: 'PREPARE_SUBMISSION_FORM', role: 'BACKUP' }),
+      expect.objectContaining({ code: 'COLLECT_VALE_VISTA', role: 'BACKUP' }),
     ]);
 
     const outsider = await callApi(context, 'GET', `/api/workflows/${workflow.id}`, {

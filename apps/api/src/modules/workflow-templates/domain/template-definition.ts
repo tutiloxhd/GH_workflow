@@ -1,5 +1,5 @@
 import type { RoleCode } from '../../identity/domain/role-code.js';
-import type { DueReference } from '../../workflow/domain/due-date.js';
+import type { DueReference, ScheduleRule } from '../../workflow/domain/due-date.js';
 import type { EvidenceForm } from '../../workflow/domain/evidence-forms.js';
 
 // Ciclo de vida de una plantilla: se edita como borrador, se publica (inmutable) y se archiva.
@@ -30,6 +30,11 @@ export interface TaskDefinitionInput {
   readonly position: DiagramPosition | null;
   // Formulario de evidencia de la tarea; null = sin formulario.
   readonly evidenceForm: EvidenceForm | null;
+  // Aviso al titular antes del plazo y escalamiento a ADMIN (ADR 0018); null = no aplica.
+  readonly alert: ScheduleRule | null;
+  readonly escalation: ScheduleRule | null;
+  // El titular puede informar un problema (SOS) que escala de inmediato.
+  readonly allowsSos: boolean;
 }
 
 export interface DiagramPosition {

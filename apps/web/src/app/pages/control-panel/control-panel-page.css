@@ -67,27 +67,77 @@
   color: var(--muted);
   line-height: 1.4;
 }
-.offset-field {
-  width: 190px;
-  flex: none;
-}
-.number-with-unit {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: center;
-}
-.number-with-unit input {
-  border-radius: 10px 0 0 10px;
-}
-.number-with-unit > span {
-  min-height: 42px;
-  padding: 11px 12px;
-  border: 1px solid var(--line);
-  border-left: 0;
-  border-radius: 0 10px 10px 0;
-  background: var(--hover);
+.group-title {
+  margin: 0;
+  padding: 18px 22px 0;
+  font-size: 0.8125rem;
+  font-weight: 750;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
   color: var(--muted);
-  font-size: 0.75rem;
+}
+.group-help {
+  margin: 6px 22px 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.channel-toggle {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-size: 0.8125rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+.channel-toggle input {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--primary);
+}
+.channel-note {
+  flex: none;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.schedule-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px 24px;
+  padding: 16px 22px;
+}
+.business-days {
+  align-self: end;
+  min-height: 44px;
+}
+.eve-window {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.eve-window legend {
+  margin-bottom: 6px;
+  font-size: 0.8125rem;
+  font-weight: 650;
+}
+.inline-error {
+  margin: 0 22px;
+}
+.recipient-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 24px;
+  margin: 0;
+  padding: 14px 22px;
+  list-style: none;
+}
+.recipient-list .rule-toggle {
+  min-height: 44px;
 }
 .settings-actions {
   display: flex;
@@ -116,8 +166,11 @@
     align-items: stretch;
     flex-direction: column;
   }
-  .template-selector,
-  .offset-field {
+  .schedule-grid,
+  .recipient-list {
+    grid-template-columns: 1fr;
+  }
+  .template-selector {
     width: 100%;
     min-width: 0;
   }

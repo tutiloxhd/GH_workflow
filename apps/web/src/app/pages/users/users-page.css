@@ -110,6 +110,12 @@
   font-weight: 400;
 }
 
+.user-phone {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.75rem;
+}
+
 .user-actions {
   text-align: right;
   white-space: nowrap;

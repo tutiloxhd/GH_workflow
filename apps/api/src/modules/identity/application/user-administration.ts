@@ -18,6 +18,7 @@ import {
   lockUserStatus,
   updateUserStatus,
   updateUserProfile,
+  updateUserWhatsappPhone,
   type UserAccount,
   type UserListQuery,
 } from '../persistence/users-repository.js';
@@ -40,12 +41,20 @@ export interface NewUser {
   readonly email: string;
   readonly password: string;
   readonly roles: readonly RoleCode[];
+  readonly whatsappPhone?: string | null | undefined;
+}
+
+export interface OwnProfile {
+  readonly name: string;
+  readonly email: string;
+  // Ausente = no cambia el número guardado.
+  readonly whatsappPhone?: string | null | undefined;
 }
 
 export async function updateOwnProfile(
   dependencies: IdentityDependencies,
   userId: number,
-  profile: { readonly name: string; readonly email: string },
+  profile: OwnProfile,
 ): Promise<Result<UserAccount, { readonly code: 'EMAIL_ALREADY_REGISTERED' | 'USER_NOT_FOUND' }>> {
   const normalizedProfile = { name: profile.name.trim(), email: normalizeEmail(profile.email) };
   try {
@@ -58,6 +67,9 @@ export async function updateOwnProfile(
         return fail({ code: 'EMAIL_ALREADY_REGISTERED' as const });
       }
       await updateUserProfile(transaction, userId, normalizedProfile);
+      if (profile.whatsappPhone !== undefined) {
+        await updateUserWhatsappPhone(transaction, userId, profile.whatsappPhone);
+      }
       const updated = await findUserAccountById(transaction, userId);
       if (!updated) throw new Error('El usuario bloqueado no se encontró');
       return succeed(updated);
@@ -105,6 +117,7 @@ export async function createUser(
         name: newUser.name.trim(),
         email,
         passwordHash,
+        whatsappPhone: newUser.whatsappPhone ?? null,
       });
       await replaceUserRoleIds(transaction, {
         userId,
@@ -161,6 +174,32 @@ export async function replaceUserRoles(
 
   if (outcome.isSuccess) {
     dependencies.recordAudit('identity.roles_replaced', { actorUserId, targetUserId });
+  }
+  return outcome;
+}
+
+// El administrador registra o corrige el número de WhatsApp de cualquier usuario.
+export async function updateUserContact(
+  dependencies: IdentityDependencies,
+  actorUserId: number,
+  targetUserId: number,
+  whatsappPhone: string | null,
+): Promise<Result<UserAccount, UserChangeFailure>> {
+  const outcome = await dependencies.database.db.transaction(
+    async (transaction): Promise<Result<UserAccount, UserChangeFailure>> => {
+      const status = await lockUserStatus(transaction, targetUserId);
+      if (!status) return fail({ code: 'USER_NOT_FOUND' });
+
+      await updateUserWhatsappPhone(transaction, targetUserId, whatsappPhone);
+      const account = await findUserAccountById(transaction, targetUserId);
+      if (!account) throw new Error('El usuario bloqueado no se encontró');
+      return succeed(account);
+    },
+  );
+
+  if (outcome.isSuccess) {
+    // El número no se registra en la auditoría.
+    dependencies.recordAudit('identity.contact_updated', { actorUserId, targetUserId });
   }
   return outcome;
 }

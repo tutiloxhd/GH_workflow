@@ -15,6 +15,7 @@ const CATALOG: TemplateCatalog = {
   dueReferences: ['TASK_ACTIVATED_AT', 'AUCTION_AT'] as TemplateCatalog['dueReferences'],
   evidenceFieldTypes: ['TEXT', 'LONG_TEXT', 'DATE', 'AMOUNT_CLP', 'CHOICE'],
   participantAssignmentTaskCode: 'ASSIGN_MANAGER_AND_BIDDER',
+  choiceOptionEffects: ['SUSPEND_WORKFLOW'],
 };
 
 const task = (code: string, dependsOn: string[] = []): TemplateTask => ({
@@ -29,6 +30,9 @@ const task = (code: string, dependsOn: string[] = []): TemplateTask => ({
   dependsOn,
   position: null,
   evidenceForm: null,
+  alert: null,
+  escalation: null,
+  allowsSos: false,
 });
 
 const templateWith = (overrides: Partial<TemplateDetail>): TemplateDetail => ({

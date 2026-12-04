@@ -82,4 +82,31 @@ describe('parseEnv', () => {
       'PUSH_VAPID_SUBJECT', 'PUSH_VAPID_PUBLIC_KEY', 'PUSH_VAPID_PRIVATE_KEY',
     ]);
   });
+  it('deja WhatsApp desactivado y en modo prueba por omisión', () => {
+    const env = parseEnv(validSource);
+    expect(env.ULTRAMSG_INSTANCE_ID).toBeUndefined();
+    expect(env.WHATSAPP_TEST_MODE).toBe(true);
+    expect(env.WHATSAPP_SEND_INTERVAL_MIN_MS).toBe(3000);
+    expect(env.WHATSAPP_SEND_INTERVAL_MAX_MS).toBe(5000);
+  });
+
+  it('exige ambas credenciales de UltraMsg y el número de prueba en modo prueba', () => {
+    expect(captureEnvError({ ...validSource, ULTRAMSG_TOKEN: 'tokenficticio123' }).variableNames).toEqual([
+      'ULTRAMSG_INSTANCE_ID',
+      'ULTRAMSG_TOKEN',
+      'WHATSAPP_TEST_RECIPIENT',
+    ]);
+    const configured = { ...validSource, ULTRAMSG_INSTANCE_ID: '1150', ULTRAMSG_TOKEN: 'tokenficticio123' };
+    expect(captureEnvError(configured).variableNames).toEqual(['WHATSAPP_TEST_RECIPIENT']);
+    expect(parseEnv({ ...configured, WHATSAPP_TEST_MODE: '0' }).WHATSAPP_TEST_MODE).toBe(false);
+    expect(
+      parseEnv({ ...configured, WHATSAPP_TEST_RECIPIENT: '56900000000' }).WHATSAPP_TEST_RECIPIENT,
+    ).toBe('56900000000');
+  });
+
+  it('rechaza un intervalo máximo menor que el mínimo', () => {
+    expect(
+      captureEnvError({ ...validSource, WHATSAPP_SEND_INTERVAL_MAX_MS: '2000' }).variableNames,
+    ).toEqual(['WHATSAPP_SEND_INTERVAL_MAX_MS']);
+  });
 });

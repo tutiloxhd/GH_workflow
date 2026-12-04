@@ -1,25 +1,42 @@
-import { createHash } from 'node:crypto';
 import type { RowDataPacket } from 'mysql2/promise';
-import type { Clock } from '../../../platform/clock/clock.js';
-import type { Database } from '../../../platform/database/database.js';
-import { enqueuePushDeliveries } from './push-deliveries.js';
+import type { NotificationTrigger } from '../../../platform/database/schema/notification.schema.js';
 import { resolveEvidenceForm } from '../../workflow/domain/evidence-forms.js';
+import {
+  ASSIGN_PARTICIPANTS_TASK_CODE,
+  AUCTION_RESULT_TASK_CODE,
+  GUARANTEE_REVIEW_TASK_CODE,
+} from '../../workflow/domain/task-rules.js';
+import { toPlainText } from '../domain/auction-messages.js';
+import {
+  activeAdminIds,
+  deliverWorkflowJob,
+  escalationNoticeFor,
+  onAuctionResult,
+  onParticipantChanged,
+  onParticipantsConfirmed,
+  onParticipationDeclined,
+  onTaskSos,
+  rescheduleWorkflowNotices,
+} from './auction-notices.js';
+import {
+  deduplicationKey,
+  deliverNotice,
+  isRuleEnabled,
+  type NoticeDependencies,
+} from './notice-delivery.js';
 
 const LEASE_MILLISECONDS = 60_000;
 const BATCH_SIZE = 25;
 const MAX_ATTEMPTS = 5;
 
-export interface NotificationProcessorDependencies {
-  readonly database: Database;
-  readonly clock: Clock;
-  readonly enablePush?: boolean;
-}
+export type NotificationProcessorDependencies = NoticeDependencies;
 
 interface OutboxRow extends RowDataPacket {
   readonly id: number;
   readonly event_type: string;
   readonly workflow_instance_id: number;
   readonly task_instance_id: number | null;
+  readonly payload: unknown;
 }
 
 interface TaskRow extends RowDataPacket {
@@ -31,6 +48,8 @@ interface TaskRow extends RowDataPacket {
   readonly status: string;
   readonly assigned_user_id: number | null;
   readonly due_at: Date | null;
+  readonly alert_at: Date | null;
+  readonly escalation_at: Date | null;
 }
 
 interface UserRow extends RowDataPacket {
@@ -41,27 +60,47 @@ interface WorkflowRow extends RowDataPacket {
   readonly title: string | null;
 }
 
-interface RuleRow extends RowDataPacket {
-  readonly event_type: string;
-  readonly offset_minutes: number;
-  readonly is_enabled: number;
-}
+type TaskJobTrigger = 'TASK_REMINDER' | 'TASK_ESCALATION' | 'TASK_OVERDUE';
 
 interface JobRow extends RowDataPacket {
   readonly id: number;
-  readonly task_instance_id: number;
+  readonly workflow_instance_id: number;
+  readonly task_instance_id: number | null;
   readonly user_id: number;
-  readonly event_type: 'TASK_REMINDER' | 'TASK_ESCALATION' | 'TASK_OVERDUE';
+  readonly event_type: TaskJobTrigger | 'AUCTION_EVE' | 'GUARANTEE_BRIEFING';
   readonly occurrence_key: string;
   readonly attempts: number;
 }
 
-const deduplicationKey = (...parts: readonly (string | number)[]): string =>
-  createHash('sha256').update(parts.join(':')).digest('hex');
+const TITLES: Partial<Record<NotificationTrigger, string>> = {
+  TASK_ASSIGNED: 'Se te ha activado una tarea',
+  TASK_REMINDER: 'Alerta de tarea',
+  TASK_OVERDUE: 'Tarea vencida',
+  TASK_COMPLETED: 'Tarea completada',
+  EVIDENCE_SUBMITTED: 'Evidencia registrada para revisión legal',
+  WORKFLOW_SUSPENDED: 'Workflow suspendido',
+  WORKFLOW_RESUMED: 'Workflow reanudado',
+  WORKFLOW_CANCELLED: 'Workflow cancelado',
+  WORKFLOW_REPROGRAMMED: 'Workflow reprogramado',
+};
 
-async function findTask(database: Database, taskId: number): Promise<TaskRow | undefined> {
-  const [rows] = await database.pool.execute<TaskRow[]>(
-    `SELECT ti.id, ti.workflow_instance_id, td.code, td.name, td.evidence_form, ti.status, ti.assigned_user_id, ti.due_at
+const OPEN_TASK_STATUSES = ['READY', 'IN_PROGRESS'];
+const WORKFLOW_LIFECYCLE_EVENTS = [
+  'WORKFLOW_SUSPENDED',
+  'WORKFLOW_RESUMED',
+  'WORKFLOW_CANCELLED',
+  'WORKFLOW_REPROGRAMMED',
+] as const;
+
+const TASK_COLUMNS = `ti.id, ti.workflow_instance_id, td.code, td.name, td.evidence_form, ti.status,
+       ti.assigned_user_id, ti.due_at, ti.alert_at, ti.escalation_at`;
+
+async function findTask(
+  dependencies: NotificationProcessorDependencies,
+  taskId: number,
+): Promise<TaskRow | undefined> {
+  const [rows] = await dependencies.database.pool.execute<TaskRow[]>(
+    `SELECT ${TASK_COLUMNS}
        FROM task_instances ti
        JOIN task_definitions td ON td.id = ti.task_definition_id
       WHERE ti.id = ?`,
@@ -70,19 +109,11 @@ async function findTask(database: Database, taskId: number): Promise<TaskRow | u
   return rows[0];
 }
 
-async function escalationRecipients(database: Database): Promise<number[]> {
-  const [rows] = await database.pool.execute<UserRow[]>(
-    `SELECT DISTINCT u.id
-       FROM users u
-       JOIN user_roles ur ON ur.user_id = u.id
-       JOIN roles r ON r.id = ur.role_id
-      WHERE u.status = 'ACTIVE' AND r.code IN ('ADMIN', 'LEGAL_REVIEWER')`,
-  );
-  return rows.map((row) => row.id);
-}
-
-async function workflowParticipants(database: Database, workflowId: number): Promise<number[]> {
-  const [rows] = await database.pool.execute<UserRow[]>(
+async function workflowParticipants(
+  dependencies: NotificationProcessorDependencies,
+  workflowId: number,
+): Promise<number[]> {
+  const [rows] = await dependencies.database.pool.execute<UserRow[]>(
     `SELECT DISTINCT u.id
        FROM workflow_participants wp
        JOIN users u ON u.id = wp.user_id
@@ -92,8 +123,11 @@ async function workflowParticipants(database: Database, workflowId: number): Pro
   return rows.map((row) => row.id);
 }
 
-async function workflowTitle(database: Database, workflowId: number): Promise<string> {
-  const [rows] = await database.pool.execute<WorkflowRow[]>(
+async function workflowTitle(
+  dependencies: NotificationProcessorDependencies,
+  workflowId: number,
+): Promise<string> {
+  const [rows] = await dependencies.database.pool.execute<WorkflowRow[]>(
     `SELECT p.title
        FROM workflow_instances wi
        JOIN properties p ON p.id = wi.property_id
@@ -103,75 +137,29 @@ async function workflowTitle(database: Database, workflowId: number): Promise<st
   return rows[0]?.title ?? `Workflow ${workflowId}`;
 }
 
-async function rulesForWorkflow(database: Database, workflowId: number): Promise<RuleRow[]> {
-  const [rows] = await database.pool.execute<RuleRow[]>(
-    `SELECT nr.event_type, nr.offset_minutes, nr.is_enabled
-       FROM workflow_notification_rule_sets wnrs
-       JOIN notification_rules nr ON nr.rule_set_id = wnrs.rule_set_id
-      WHERE wnrs.workflow_instance_id = ?`,
-    [workflowId],
-  );
-  return rows;
-}
-
-async function isRuleEnabled(
-  database: Database,
-  workflowId: number,
-  trigger: string,
-): Promise<boolean> {
-  return (await rulesForWorkflow(database, workflowId)).some(
-    (rule) => rule.event_type === trigger && rule.is_enabled === 1,
-  );
-}
-
-async function createNotification(
-  database: Database,
+// Aviso solo para la app, con el título estándar de su tipo.
+async function notifyInApp(
+  dependencies: NotificationProcessorDependencies,
   input: {
     readonly userId: number;
-    readonly trigger: string;
+    readonly trigger: NotificationTrigger;
     readonly workflowId: number;
     readonly taskId: number | null;
     readonly body: string;
     readonly occurrence: string;
   },
-  enablePush = false,
 ): Promise<void> {
-  const titles: Record<string, string> = {
-    TASK_ASSIGNED: 'Nueva tarea asignada',
-    TASK_REMINDER: 'Tarea próxima a vencer',
-    TASK_ESCALATION: 'Escalamiento preventivo',
-    TASK_OVERDUE: 'Tarea vencida',
-    TASK_COMPLETED: 'Tarea completada',
-    EVIDENCE_SUBMITTED: 'Evidencia registrada para revisión legal',
-    WORKFLOW_SUSPENDED: 'Workflow suspendido',
-    WORKFLOW_RESUMED: 'Workflow reanudado',
-    WORKFLOW_CANCELLED: 'Workflow cancelado',
-    WORKFLOW_REPROGRAMMED: 'Workflow reprogramado',
-  };
-  await database.pool.execute(
-    `INSERT IGNORE INTO notifications
-       (user_id, event_type, title, body, workflow_instance_id, task_instance_id, deduplication_key)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    [
-      input.userId,
-      input.trigger,
-      titles[input.trigger] ?? 'Notificación',
-      input.body,
-      input.workflowId,
-      input.taskId,
-      deduplicationKey(input.trigger, input.occurrence, input.userId),
-    ],
-  );
-  if (!enablePush) return;
-  const [created] = await database.pool.execute<Array<{ id: number } & RowDataPacket>>(
-    'SELECT id FROM notifications WHERE deduplication_key = ?',
-    [deduplicationKey(input.trigger, input.occurrence, input.userId)],
-  );
-  if (created[0]) await enqueuePushDeliveries(database, created[0].id, input.userId);
+  await deliverNotice(dependencies, {
+    ...input,
+    title: TITLES[input.trigger] ?? 'Notificación',
+  });
 }
 
-async function cancelPendingJobs(database: Database, taskId: number): Promise<void> {
-  await database.pool.execute(
+async function cancelPendingJobs(
+  dependencies: NotificationProcessorDependencies,
+  taskId: number,
+): Promise<void> {
+  await dependencies.database.pool.execute(
     `UPDATE notification_jobs
         SET status = 'CANCELLED', locked_by = NULL, locked_until = NULL
       WHERE task_instance_id = ? AND status IN ('PENDING', 'PROCESSING')`,
@@ -179,20 +167,27 @@ async function cancelPendingJobs(database: Database, taskId: number): Promise<vo
   );
 }
 
+const TIMING_EVENT_TYPES: Readonly<Record<TaskJobTrigger, string>> = {
+  TASK_REMINDER: 'TASK_DUE_SOON',
+  TASK_OVERDUE: 'TASK_OVERDUE',
+  TASK_ESCALATION: 'TASK_ESCALATED',
+};
+
 async function recordTaskTimingEvent(
-  database: Database,
+  dependencies: NotificationProcessorDependencies,
   task: TaskRow,
-  notificationTrigger: 'TASK_REMINDER' | 'TASK_OVERDUE',
+  notificationTrigger: TaskJobTrigger,
   occurredAt: Date,
 ): Promise<void> {
-  const eventType = notificationTrigger === 'TASK_REMINDER' ? 'TASK_DUE_SOON' : 'TASK_OVERDUE';
+  const eventType = TIMING_EVENT_TYPES[notificationTrigger];
+  const anchor = notificationTrigger === 'TASK_ESCALATION' ? task.escalation_at : task.due_at;
   const occurrenceKey = deduplicationKey(
     'workflow-event',
     task.id,
     eventType,
-    task.due_at?.toISOString() ?? 'without-due-date',
+    anchor?.toISOString() ?? 'without-due-date',
   );
-  await database.pool.execute(
+  await dependencies.database.pool.execute(
     `INSERT IGNORE INTO workflow_events
        (workflow_instance_id, task_instance_id, actor_user_id, event_type, occurrence_key,
         event_source, details, occurred_at)
@@ -202,61 +197,71 @@ async function recordTaskTimingEvent(
       task.id,
       eventType,
       occurrenceKey,
-      JSON.stringify({ dueAt: task.due_at?.toISOString() ?? null }),
+      JSON.stringify({
+        dueAt: task.due_at?.toISOString() ?? null,
+        ...(notificationTrigger === 'TASK_ESCALATION'
+          ? { escalationAt: task.escalation_at?.toISOString() ?? null }
+          : {}),
+      }),
       occurredAt,
     ],
   );
 }
 
+// Alertas por tarea (ADR 0018): alerta → titular, plazo → titular, escalamiento → ADMIN.
+// Una alerta cuya hora ya pasó no se envía; el vencimiento y el escalamiento atrasados sí, de
+// inmediato.
 async function scheduleTaskNotifications(
-  database: Database,
+  dependencies: NotificationProcessorDependencies,
   task: TaskRow,
   occurrence: string,
-  now: Date,
 ): Promise<void> {
-  if (!task.assigned_user_id || !task.due_at || !['READY', 'IN_PROGRESS'].includes(task.status)) {
-    return;
-  }
-  const dueAt = task.due_at.getTime();
-  const ruleMap = new Map(
-    (await rulesForWorkflow(database, task.workflow_instance_id)).map((rule) => [
-      rule.event_type,
-      rule,
-    ]),
-  );
-  const jobs: Array<{ trigger: string; userId: number; scheduledAt: Date }> = [];
-  const reminderRule = ruleMap.get('TASK_REMINDER');
-  const reminderAt = new Date(dueAt - (reminderRule?.offset_minutes ?? 0) * 60_000);
-  if (reminderRule) {
-    jobs.push({
-      trigger: 'TASK_REMINDER',
-      userId: task.assigned_user_id,
-      scheduledAt: new Date(Math.max(reminderAt.getTime(), now.getTime())),
-    });
-  }
-  const escalationRule = ruleMap.get('TASK_ESCALATION');
-  const escalationAt = new Date(dueAt - (escalationRule?.offset_minutes ?? 0) * 60_000);
-  if (escalationRule?.is_enabled === 1 && escalationAt > now) {
-    for (const userId of await escalationRecipients(database)) {
-      jobs.push({ trigger: 'TASK_ESCALATION', userId, scheduledAt: escalationAt });
+  if (!OPEN_TASK_STATUSES.includes(task.status)) return;
+  const now = dependencies.clock.now();
+  const notBefore = (instant: Date) => (instant > now ? instant : now);
+  const jobs: { trigger: TaskJobTrigger; userId: number; scheduledAt: Date }[] = [];
+  if (task.assigned_user_id !== null) {
+    if (task.alert_at && task.alert_at > now) {
+      jobs.push({
+        trigger: 'TASK_REMINDER',
+        userId: task.assigned_user_id,
+        scheduledAt: task.alert_at,
+      });
+    }
+    if (task.due_at) {
+      jobs.push({
+        trigger: 'TASK_OVERDUE',
+        userId: task.assigned_user_id,
+        scheduledAt: notBefore(task.due_at),
+      });
     }
   }
-  jobs.push({
-    trigger: 'TASK_OVERDUE',
-    userId: task.assigned_user_id,
-    scheduledAt: new Date(Math.max(dueAt, now.getTime())),
-  });
+  if (
+    task.escalation_at &&
+    (await isRuleEnabled(dependencies.database, task.workflow_instance_id, 'TASK_ESCALATION'))
+  ) {
+    for (const userId of await activeAdminIds(dependencies.database)) {
+      jobs.push({ trigger: 'TASK_ESCALATION', userId, scheduledAt: notBefore(task.escalation_at) });
+    }
+  }
 
   for (const job of jobs) {
-    await database.pool.execute(
+    await dependencies.database.pool.execute(
       `INSERT IGNORE INTO notification_jobs
-         (task_instance_id, user_id, event_type, occurrence_key, scheduled_at)
-       VALUES (?, ?, ?, ?, ?)`,
+         (workflow_instance_id, task_instance_id, user_id, event_type, occurrence_key, scheduled_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
       [
+        task.workflow_instance_id,
         task.id,
         job.userId,
         job.trigger,
-        deduplicationKey(task.id, job.trigger, job.userId, occurrence, task.due_at.toISOString()),
+        deduplicationKey(
+          task.id,
+          job.trigger,
+          job.userId,
+          occurrence,
+          job.scheduledAt.toISOString(),
+        ),
         job.scheduledAt,
       ],
     );
@@ -268,7 +273,7 @@ export async function rebuildNotificationsForRuleSet(
   ruleSetId: number,
 ): Promise<void> {
   const [tasks] = await dependencies.database.pool.execute<TaskRow[]>(
-    `SELECT ti.id, ti.workflow_instance_id, td.name, ti.status, ti.assigned_user_id, ti.due_at
+    `SELECT ${TASK_COLUMNS}
        FROM workflow_notification_rule_sets wnrs
        JOIN task_instances ti ON ti.workflow_instance_id = wnrs.workflow_instance_id
        JOIN task_definitions td ON td.id = ti.task_definition_id
@@ -277,131 +282,202 @@ export async function rebuildNotificationsForRuleSet(
   );
   const occurrence = `rule-set-${ruleSetId}`;
   for (const task of tasks) {
-    await cancelPendingJobs(dependencies.database, task.id);
-    await scheduleTaskNotifications(
-      dependencies.database,
-      task,
-      occurrence,
-      dependencies.clock.now(),
-    );
+    await cancelPendingJobs(dependencies, task.id);
+    await scheduleTaskNotifications(dependencies, task, occurrence);
   }
 }
+
+const payloadOf = (row: OutboxRow): Record<string, unknown> =>
+  row.payload && typeof row.payload === 'object' ? (row.payload as Record<string, unknown>) : {};
+
+async function handleWorkflowLifecycle(
+  dependencies: NotificationProcessorDependencies,
+  row: OutboxRow,
+  eventType: (typeof WORKFLOW_LIFECYCLE_EVENTS)[number],
+): Promise<void> {
+  const workflowId = row.workflow_instance_id;
+  // La suspensión por «No participa» ya avisa con su propio mensaje (PARTICIPATION_DECLINED).
+  const isDecision = eventType === 'WORKFLOW_SUSPENDED' && 'decidedByTaskId' in payloadOf(row);
+  if (!isDecision && (await isRuleEnabled(dependencies.database, workflowId, eventType))) {
+    const body = await workflowTitle(dependencies, workflowId);
+    for (const userId of await workflowParticipants(dependencies, workflowId)) {
+      await notifyInApp(dependencies, {
+        userId,
+        trigger: eventType,
+        workflowId,
+        taskId: null,
+        body,
+        occurrence: String(row.id),
+      });
+    }
+  }
+  await rescheduleWorkflowNotices(dependencies, workflowId);
+}
+
+// PARTICIPANT_UNASSIGNED { userId, replacedByUserId } o PARTICIPANT_REPLACED_BY_BACKUP
+// { previousUserId, newUserId }: misma reacción, el anterior sale y el nuevo entra.
+async function handleParticipantEvent(
+  dependencies: NotificationProcessorDependencies,
+  row: OutboxRow,
+): Promise<void> {
+  const payload = payloadOf(row);
+  const previousUserId = payload.userId ?? payload.previousUserId;
+  const newUserId = payload.replacedByUserId ?? payload.newUserId;
+  const participantType = payload.participantType;
+  if (
+    typeof previousUserId !== 'number' ||
+    typeof newUserId !== 'number' ||
+    (participantType !== 'MANAGER' &&
+      participantType !== 'BIDDER' &&
+      participantType !== 'LEGAL_REVIEWER')
+  ) {
+    return;
+  }
+  await onParticipantChanged(
+    dependencies,
+    row.workflow_instance_id,
+    { participantType, previousUserId, newUserId },
+    String(row.id),
+  );
+}
+
+async function handleTaskCompleted(
+  dependencies: NotificationProcessorDependencies,
+  row: OutboxRow,
+  task: TaskRow,
+): Promise<void> {
+  const occurrence = String(row.id);
+  await cancelPendingJobs(dependencies, task.id);
+  if (
+    task.assigned_user_id &&
+    (await isRuleEnabled(dependencies.database, task.workflow_instance_id, 'TASK_COMPLETED'))
+  ) {
+    await notifyInApp(dependencies, {
+      userId: task.assigned_user_id,
+      trigger: 'TASK_COMPLETED',
+      workflowId: task.workflow_instance_id,
+      taskId: task.id,
+      body: task.name,
+      occurrence,
+    });
+  }
+  if (task.code === ASSIGN_PARTICIPANTS_TASK_CODE) {
+    await onParticipantsConfirmed(dependencies, task.workflow_instance_id, occurrence);
+  } else if (task.code === GUARANTEE_REVIEW_TASK_CODE) {
+    await rescheduleWorkflowNotices(dependencies, task.workflow_instance_id);
+  } else if (task.code === AUCTION_RESULT_TASK_CODE) {
+    await onAuctionResult(dependencies, task.workflow_instance_id, task.id, occurrence);
+  }
+}
+
+async function notifyLegalOfEvidence(
+  dependencies: NotificationProcessorDependencies,
+  task: TaskRow,
+  occurrence: string,
+): Promise<void> {
+  const [reviewers] = await dependencies.database.pool.execute<UserRow[]>(
+    `SELECT DISTINCT wp.user_id AS id FROM workflow_participants wp
+      JOIN users u ON u.id = wp.user_id
+     WHERE wp.workflow_instance_id = ? AND wp.participant_type = 'LEGAL_REVIEWER'
+       AND wp.assignment_type = 'PRIMARY' AND wp.valid_to IS NULL AND u.status = 'ACTIVE'`,
+    [task.workflow_instance_id],
+  );
+  for (const reviewer of reviewers) {
+    await notifyInApp(dependencies, {
+      userId: reviewer.id,
+      trigger: 'EVIDENCE_SUBMITTED',
+      workflowId: task.workflow_instance_id,
+      taskId: task.id,
+      body: `Se registró evidencia en ${task.name}`,
+      occurrence,
+    });
+  }
+}
+
+const TASK_RESCHEDULING_EVENTS = [
+  'TASK_ASSIGNED',
+  'TASK_DEADLINE_CHANGED',
+  'TASK_DUE_DATE_RECALCULATED',
+  'TASK_RESUMED',
+];
 
 async function handleOutboxRow(
   dependencies: NotificationProcessorDependencies,
   row: OutboxRow,
 ): Promise<void> {
+  const lifecycleEvent = WORKFLOW_LIFECYCLE_EVENTS.find((type) => type === row.event_type);
+  if (lifecycleEvent) {
+    await handleWorkflowLifecycle(dependencies, row, lifecycleEvent);
+    return;
+  }
   if (
-    [
-      'WORKFLOW_SUSPENDED',
-      'WORKFLOW_RESUMED',
-      'WORKFLOW_CANCELLED',
-      'WORKFLOW_REPROGRAMMED',
-    ].includes(row.event_type)
+    row.event_type === 'PARTICIPANT_UNASSIGNED' ||
+    row.event_type === 'PARTICIPANT_REPLACED_BY_BACKUP'
   ) {
-    if (await isRuleEnabled(dependencies.database, row.workflow_instance_id, row.event_type)) {
-      const body = await workflowTitle(dependencies.database, row.workflow_instance_id);
-      for (const userId of await workflowParticipants(
-        dependencies.database,
-        row.workflow_instance_id,
-      )) {
-        await createNotification(dependencies.database, {
-          userId,
-          trigger: row.event_type,
-          workflowId: row.workflow_instance_id,
-          taskId: null,
-          body,
-          occurrence: String(row.id),
-        }, dependencies.enablePush);
-      }
-    }
+    await handleParticipantEvent(dependencies, row);
     return;
   }
   if (!row.task_instance_id) return;
-  const task = await findTask(dependencies.database, row.task_instance_id);
+  const task = await findTask(dependencies, row.task_instance_id);
   if (!task) return;
-  const now = dependencies.clock.now();
   const occurrence = String(row.id);
 
-  if (row.event_type === 'EVIDENCE_SUBMITTED' &&
-      resolveEvidenceForm(task.code, task.evidence_form)?.notifyLegalOnSubmit &&
-      await isRuleEnabled(dependencies.database, task.workflow_instance_id, 'EVIDENCE_SUBMITTED')) {
-    const [reviewers] = await dependencies.database.pool.execute<UserRow[]>(
-      `SELECT DISTINCT wp.user_id AS id FROM workflow_participants wp
-        JOIN users u ON u.id = wp.user_id
-       WHERE wp.workflow_instance_id = ? AND wp.participant_type = 'LEGAL_REVIEWER'
-         AND wp.assignment_type = 'PRIMARY' AND wp.valid_to IS NULL AND u.status = 'ACTIVE'`,
-      [task.workflow_instance_id],
-    );
-    for (const reviewer of reviewers) {
-      await createNotification(dependencies.database, {
-        userId: reviewer.id,
-        trigger: 'EVIDENCE_SUBMITTED',
-        workflowId: task.workflow_instance_id,
-        taskId: task.id,
-        body: `Se registró evidencia en ${task.name}`,
+  switch (row.event_type) {
+    case 'PARTICIPATION_DECLINED':
+      await onParticipationDeclined(dependencies, task.workflow_instance_id, occurrence);
+      return;
+    case 'TASK_SOS_RAISED': {
+      const reason = payloadOf(row).reason;
+      await onTaskSos(
+        dependencies,
+        { id: task.id, workflowId: task.workflow_instance_id, holderId: task.assigned_user_id },
+        typeof reason === 'string' ? reason : '',
         occurrence,
-      }, dependencies.enablePush);
+      );
+      return;
     }
-    return;
+    case 'EVIDENCE_SUBMITTED':
+      if (
+        resolveEvidenceForm(task.code, task.evidence_form)?.notifyLegalOnSubmit &&
+        (await isRuleEnabled(
+          dependencies.database,
+          task.workflow_instance_id,
+          'EVIDENCE_SUBMITTED',
+        ))
+      ) {
+        await notifyLegalOfEvidence(dependencies, task, occurrence);
+      }
+      return;
+    case 'TASK_COMPLETED':
+      await handleTaskCompleted(dependencies, row, task);
+      return;
+    case 'TASK_CANCELLED':
+    case 'TASK_SUSPENDED':
+      await cancelPendingJobs(dependencies, task.id);
+      return;
+    default:
+      break;
   }
 
-  if (row.event_type === 'TASK_COMPLETED') {
-    await cancelPendingJobs(dependencies.database, task.id);
-    if (
-      task.assigned_user_id &&
-      (await isRuleEnabled(dependencies.database, task.workflow_instance_id, 'TASK_COMPLETED'))
-    ) {
-      await createNotification(dependencies.database, {
-        userId: task.assigned_user_id,
-        trigger: 'TASK_COMPLETED',
-        workflowId: task.workflow_instance_id,
-        taskId: task.id,
-        body: task.name,
-        occurrence,
-      }, dependencies.enablePush);
-    }
-    return;
-  }
-  if (['TASK_CANCELLED', 'TASK_SUSPENDED'].includes(row.event_type)) {
-    await cancelPendingJobs(dependencies.database, task.id);
-    return;
+  if (TASK_RESCHEDULING_EVENTS.includes(row.event_type)) {
+    await cancelPendingJobs(dependencies, task.id);
   }
   if (
-    [
-      'TASK_ASSIGNED',
-      'TASK_DEADLINE_CHANGED',
-      'TASK_DUE_DATE_RECALCULATED',
-      'TASK_RESUMED',
-    ].includes(row.event_type)
+    (row.event_type === 'TASK_ACTIVATED' || row.event_type === 'TASK_ASSIGNED') &&
+    task.assigned_user_id &&
+    (await isRuleEnabled(dependencies.database, task.workflow_instance_id, 'TASK_ASSIGNED'))
   ) {
-    await cancelPendingJobs(dependencies.database, task.id);
+    await notifyInApp(dependencies, {
+      userId: task.assigned_user_id,
+      trigger: 'TASK_ASSIGNED',
+      workflowId: task.workflow_instance_id,
+      taskId: task.id,
+      body: task.name,
+      occurrence,
+    });
   }
-  if (row.event_type === 'TASK_ACTIVATED' || row.event_type === 'TASK_ASSIGNED') {
-    if (
-      task.assigned_user_id &&
-      (await isRuleEnabled(dependencies.database, task.workflow_instance_id, 'TASK_ASSIGNED'))
-    ) {
-      await createNotification(dependencies.database, {
-        userId: task.assigned_user_id,
-        trigger: 'TASK_ASSIGNED',
-        workflowId: task.workflow_instance_id,
-        taskId: task.id,
-        body: task.name,
-        occurrence,
-      }, dependencies.enablePush);
-    }
-  }
-  if (
-    [
-      'TASK_ACTIVATED',
-      'TASK_ASSIGNED',
-      'TASK_DEADLINE_CHANGED',
-      'TASK_DUE_DATE_RECALCULATED',
-      'TASK_RESUMED',
-    ].includes(row.event_type)
-  ) {
-    await scheduleTaskNotifications(dependencies.database, task, occurrence, now);
+  if (row.event_type === 'TASK_ACTIVATED' || TASK_RESCHEDULING_EVENTS.includes(row.event_type)) {
+    await scheduleTaskNotifications(dependencies, task, occurrence);
   }
 }
 
@@ -416,7 +492,7 @@ export async function processNotificationOutbox(
   try {
     await connection.beginTransaction();
     const [selected] = await connection.execute<OutboxRow[]>(
-      `SELECT id, event_type, workflow_instance_id, task_instance_id
+      `SELECT id, event_type, workflow_instance_id, task_instance_id, payload
          FROM notification_outbox
         WHERE processed_at IS NULL AND available_at <= ?
           AND (locked_until IS NULL OR locked_until < ?)
@@ -469,6 +545,68 @@ export async function processNotificationOutbox(
   return rows.length;
 }
 
+type JobOutcome = 'COMPLETED' | 'CANCELLED';
+
+async function processTaskJob(
+  dependencies: NotificationProcessorDependencies,
+  job: JobRow,
+  taskId: number,
+  trigger: TaskJobTrigger,
+): Promise<JobOutcome> {
+  const task = await findTask(dependencies, taskId);
+  if (!task || !OPEN_TASK_STATUSES.includes(task.status)) return 'CANCELLED';
+  if (trigger !== 'TASK_ESCALATION' && task.assigned_user_id !== job.user_id) return 'CANCELLED';
+
+  await recordTaskTimingEvent(dependencies, task, trigger, dependencies.clock.now());
+  if (!(await isRuleEnabled(dependencies.database, task.workflow_instance_id, trigger))) {
+    return 'COMPLETED';
+  }
+  if (trigger === 'TASK_ESCALATION') {
+    const message = await escalationNoticeFor(dependencies.database, {
+      workflowId: task.workflow_instance_id,
+      name: task.name,
+      holderId: task.assigned_user_id,
+    });
+    await deliverNotice(dependencies, {
+      userId: job.user_id,
+      trigger,
+      workflowId: task.workflow_instance_id,
+      taskId: task.id,
+      title: message.title,
+      body: toPlainText(message.body),
+      whatsappBody: message.body,
+      occurrence: job.occurrence_key,
+    });
+    return 'COMPLETED';
+  }
+  await notifyInApp(dependencies, {
+    userId: job.user_id,
+    trigger,
+    workflowId: task.workflow_instance_id,
+    taskId: task.id,
+    body: task.name,
+    occurrence: job.occurrence_key,
+  });
+  return 'COMPLETED';
+}
+
+async function processJob(
+  dependencies: NotificationProcessorDependencies,
+  job: JobRow,
+): Promise<JobOutcome> {
+  if (job.event_type === 'AUCTION_EVE' || job.event_type === 'GUARANTEE_BRIEFING') {
+    const outcome = await deliverWorkflowJob(dependencies, {
+      workflowId: job.workflow_instance_id,
+      userId: job.user_id,
+      trigger: job.event_type,
+      occurrenceKey: job.occurrence_key,
+    });
+    return outcome === 'DELIVERED' ? 'COMPLETED' : 'CANCELLED';
+  }
+  if (job.task_instance_id === null) return 'CANCELLED';
+  return processTaskJob(dependencies, job, job.task_instance_id, job.event_type);
+}
+
 export async function processDueNotificationJobs(
   dependencies: NotificationProcessorDependencies,
   workerId = 'notifications-scheduler',
@@ -480,7 +618,8 @@ export async function processDueNotificationJobs(
   try {
     await connection.beginTransaction();
     const [selected] = await connection.execute<JobRow[]>(
-      `SELECT id, task_instance_id, user_id, event_type, occurrence_key, attempts
+      `SELECT id, workflow_instance_id, task_instance_id, user_id, event_type, occurrence_key,
+              attempts
          FROM notification_jobs
         WHERE scheduled_at <= ?
           AND (status = 'PENDING' OR (status = 'PROCESSING' AND locked_until < ?))
@@ -507,41 +646,12 @@ export async function processDueNotificationJobs(
   }
   for (const job of jobs) {
     try {
-      const task = await findTask(dependencies.database, job.task_instance_id);
-      if (!task || !['READY', 'IN_PROGRESS'].includes(task.status)) {
-        await dependencies.database.pool.execute(
-          `UPDATE notification_jobs SET status = 'CANCELLED', locked_by = NULL, locked_until = NULL
-            WHERE id = ? AND status = 'PROCESSING' AND locked_by = ?`,
-          [job.id, workerId],
-        );
-        continue;
-      }
-      if (job.event_type !== 'TASK_ESCALATION' && task.assigned_user_id !== job.user_id) {
-        await dependencies.database.pool.execute(
-          `UPDATE notification_jobs SET status = 'CANCELLED', locked_by = NULL, locked_until = NULL
-            WHERE id = ? AND status = 'PROCESSING' AND locked_by = ?`,
-          [job.id, workerId],
-        );
-        continue;
-      }
-      if (job.event_type === 'TASK_REMINDER' || job.event_type === 'TASK_OVERDUE') {
-        await recordTaskTimingEvent(dependencies.database, task, job.event_type, now);
-      }
-      if (await isRuleEnabled(dependencies.database, task.workflow_instance_id, job.event_type)) {
-        await createNotification(dependencies.database, {
-          userId: job.user_id,
-          trigger: job.event_type,
-          workflowId: task.workflow_instance_id,
-          taskId: task.id,
-          body: task.name,
-          occurrence: job.occurrence_key,
-        }, dependencies.enablePush);
-      }
+      const outcome = await processJob(dependencies, job);
       await dependencies.database.pool.execute(
         `UPDATE notification_jobs
-            SET status = 'COMPLETED', completed_at = ?, locked_by = NULL, locked_until = NULL
+            SET status = ?, completed_at = ?, locked_by = NULL, locked_until = NULL
           WHERE id = ? AND status = 'PROCESSING' AND locked_by = ?`,
-        [now, job.id, workerId],
+        [outcome, outcome === 'COMPLETED' ? now : null, job.id, workerId],
       );
     } catch (error) {
       const hasFailed = job.attempts + 1 >= MAX_ATTEMPTS;

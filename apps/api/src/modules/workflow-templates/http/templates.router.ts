@@ -8,6 +8,7 @@ import { ROLE_CODES } from '../../identity/domain/role-code.js';
 import type { WorkflowDependencies } from '../../workflow/application/workflow-dependencies.js';
 import { DUE_REFERENCES } from '../../workflow/domain/due-date.js';
 import {
+  CHOICE_OPTION_EFFECTS,
   EVIDENCE_FIELD_TYPES,
   evidenceFormSchema,
   toEvidenceForm,
@@ -47,6 +48,15 @@ const taskCode = z.string().trim().max(MAX_TASK_CODE_LENGTH).regex(CODE_PATTERN)
 const MAX_OFFSET_DAYS = 365;
 const MAX_OFFSET_MINUTES = 525_600;
 
+// Alerta o escalamiento: referencia + minutos (negativos = antes de la referencia).
+const scheduleRule = z
+  .strictObject({
+    reference: z.enum(DUE_REFERENCES),
+    offsetMinutes: z.number().int().min(-MAX_OFFSET_MINUTES).max(MAX_OFFSET_MINUTES),
+  })
+  .nullable()
+  .default(null);
+
 const createBody = z.union([
   z.strictObject({ sourceTemplateId: positiveId }),
   z.strictObject({
@@ -81,6 +91,9 @@ const draftBody = z.strictObject({
           .nullable()
           .default(null)
           .transform((form) => (form ? toEvidenceForm(form) : null)),
+        alert: scheduleRule,
+        escalation: scheduleRule,
+        allowsSos: z.boolean().default(false),
       }),
     )
     .max(MAX_TASKS_PER_TEMPLATE),
@@ -146,6 +159,7 @@ export function createTemplatesRouter(
       roles: ROLE_CODES,
       dueReferences: DUE_REFERENCES,
       evidenceFieldTypes: EVIDENCE_FIELD_TYPES,
+      choiceOptionEffects: CHOICE_OPTION_EFFECTS,
       participantAssignmentTaskCode: ASSIGN_PARTICIPANTS_TASK_CODE,
     });
   });

@@ -3,6 +3,7 @@ import {
   defaultEvidenceFormFor,
   evidenceFormSchema,
   evidenceSchemaFor,
+  findSuspendingChoice,
   resolveEvidenceForm,
 } from './evidence-forms.js';
 
@@ -93,5 +94,55 @@ describe('formularios de evidencia', () => {
     expect(
       evidenceFormSchema.safeParse({ fields: [{ ...field, type: 'CHOICE', options: [] }] }).success,
     ).toBe(false);
+  });
+});
+
+describe('opciones que suspenden el workflow (ADR 0018)', () => {
+  const participationForm = resolveEvidenceForm('GUARANTEE_REVIEW', {
+    fields: [
+      {
+        name: 'decision',
+        label: 'Decisión',
+        type: 'CHOICE',
+        isRequired: true,
+        options: [
+          { value: 'PARTICIPATE', label: 'Participa' },
+          { value: 'DO_NOT_PARTICIPATE', label: 'No participa', effect: 'SUSPEND_WORKFLOW' },
+        ],
+      },
+      { name: 'reason', label: 'Motivo', type: 'LONG_TEXT', isRequired: false },
+    ],
+  });
+
+  it('conserva el efecto al leer el formulario guardado', () => {
+    expect(participationForm?.fields[0]?.options?.[1]).toEqual({
+      value: 'DO_NOT_PARTICIPATE',
+      label: 'No participa',
+      effect: 'SUSPEND_WORKFLOW',
+    });
+    expect(participationForm?.fields[0]?.options?.[0]).not.toHaveProperty('effect');
+  });
+
+  it('detecta la opción elegida que suspende', () => {
+    expect(
+      findSuspendingChoice(participationForm, { decision: 'DO_NOT_PARTICIPATE' })?.option.value,
+    ).toBe('DO_NOT_PARTICIPATE');
+    expect(findSuspendingChoice(participationForm, { decision: 'PARTICIPATE' })).toBeNull();
+    expect(findSuspendingChoice(null, {})).toBeNull();
+  });
+
+  it('rechaza efectos desconocidos', () => {
+    const parsed = evidenceFormSchema.safeParse({
+      fields: [
+        {
+          name: 'decision',
+          label: 'Decisión',
+          type: 'CHOICE',
+          isRequired: true,
+          options: [{ value: 'X', label: 'X', effect: 'CANCEL_WORKFLOW' }],
+        },
+      ],
+    });
+    expect(parsed.success).toBe(false);
   });
 });

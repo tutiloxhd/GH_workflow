@@ -3,6 +3,7 @@ import {
   addBusinessCalendarDays,
   addBusinessDays,
   computeDeadline,
+  computeScheduleInstant,
   isOverdue,
   type BusinessDates,
 } from './due-date.js';
@@ -12,6 +13,8 @@ const noBusinessDates: BusinessDates = {
   guaranteePaymentAt: null,
   guaranteeReturnAt: null,
   balancePaymentAt: null,
+  guaranteeWindowStart: null,
+  guaranteeWindowEnd: null,
 };
 
 describe('addBusinessCalendarDays', () => {
@@ -118,5 +121,59 @@ describe('isOverdue', () => {
     expect(isOverdue(new Date('2026-01-01T00:00:00Z'), new Date('2026-01-02T00:00:00Z'))).toBe(
       true,
     );
+  });
+});
+
+describe('referencias del día de garantía y del remate (ADR 0018)', () => {
+  // Garantía el lunes 14 dic 2026 (UTC-3), horario del tribunal 09:00–11:30; remate el 15 a las 12:00.
+  const auctionDates: BusinessDates = {
+    ...noBusinessDates,
+    guaranteePaymentAt: new Date('2026-12-14T14:30:00.000Z'),
+    guaranteeWindowStart: '09:00:00',
+    guaranteeWindowEnd: '11:30:00',
+    auctionAt: new Date('2026-12-15T15:00:00.000Z'),
+  };
+  const clockStart = new Date('2026-12-10T12:00:00.000Z');
+  const at = (
+    reference: Parameters<typeof computeScheduleInstant>[0]['reference'],
+    offsetMinutes: number,
+  ) =>
+    computeScheduleInstant({ reference, offsetMinutes }, clockStart, auctionDates)?.toISOString();
+
+  it('la apertura y el cierre se miden en el día local de la garantía', () => {
+    expect(at('GUARANTEE_WINDOW_START', 30)).toBe('2026-12-14T12:30:00.000Z');
+    expect(at('GUARANTEE_WINDOW_END', -60)).toBe('2026-12-14T13:30:00.000Z');
+    expect(at('GUARANTEE_WINDOW_END', 10)).toBe('2026-12-14T14:40:00.000Z');
+  });
+
+  it('el día del remate parte a las 00:00 de Santiago', () => {
+    expect(at('AUCTION_DAY', 9 * 60)).toBe('2026-12-15T12:00:00.000Z');
+    expect(at('AUCTION_AT', -20)).toBe('2026-12-15T14:40:00.000Z');
+  });
+
+  it('sin horario del tribunal no hay aviso: no se inventa una hora', () => {
+    const withoutWindow = { ...auctionDates, guaranteeWindowStart: null };
+    expect(
+      computeScheduleInstant(
+        { reference: 'GUARANTEE_WINDOW_START', offsetMinutes: 0 },
+        clockStart,
+        withoutWindow,
+      ),
+    ).toBeNull();
+  });
+
+  it('respeta el cambio de horario al calcular la apertura', () => {
+    // Domingo 5 abr 2026 el reloj se atrasa: el lunes 6 rige UTC-4.
+    const april = {
+      ...auctionDates,
+      guaranteePaymentAt: new Date('2026-04-06T15:30:00.000Z'),
+    };
+    expect(
+      computeScheduleInstant(
+        { reference: 'GUARANTEE_WINDOW_START', offsetMinutes: 0 },
+        clockStart,
+        april,
+      )?.toISOString(),
+    ).toBe('2026-04-06T13:00:00.000Z');
   });
 });

@@ -18,14 +18,14 @@ const TEST_BCRYPT_COST = 4;
 // Seeds versionados que toda base necesita: catálogo de roles y plantilla publicada.
 const BASE_SEED_PATHS = [
   '0001_roles.sql',
-  '0007_workflow_template_real_process.sql',
-  '0008_workflow_template_legal_guarantee.sql',
-  '0005_notification_rules.sql',
-  '0009_workflow_template_evidence_photos.sql',
+  // Plantilla base única tras la limpieza del 2026-12-03 (antes v4); 0002–0010 son históricos.
+  '0011_workflow_template_remate_v1.sql',
 ].map((fileName) => new URL(`../../../sql/seeds/${fileName}`, import.meta.url));
 // Tablas que escriben las pruebas, en orden compatible con las claves foráneas.
 // La plantilla (workflow_templates, task_definitions, task_dependencies) y los roles se conservan.
 const MUTABLE_TABLES = [
+  'whatsapp_messages',
+  'notification_award_recipients',
   'push_deliveries',
   'push_subscriptions',
   'notification_jobs',
@@ -76,19 +76,24 @@ export class FixedClock implements Clock {
   }
 }
 
-// Ejecuta los seeds versionados, para no duplicar su contenido en las pruebas.
+// Ejecuta un seed versionado, para no duplicar su contenido en las pruebas.
 // Supone que ningún literal del seed contiene «;».
+export async function runSeed(database: Database, path: URL): Promise<void> {
+  const statements = readFileSync(path, 'utf8')
+    .split('\n')
+    .filter((line) => !line.trim().startsWith('--'))
+    .join('\n')
+    .split(';')
+    .map((statement) => statement.trim())
+    .filter((statement) => statement.length > 0);
+  for (const statement of statements) await database.pool.query(statement);
+}
+
+export const seedPath = (fileName: string): URL =>
+  new URL(`../../../sql/seeds/${fileName}`, import.meta.url);
+
 async function runBaseSeeds(database: Database): Promise<void> {
-  for (const seedPath of BASE_SEED_PATHS) {
-    const statements = readFileSync(seedPath, 'utf8')
-      .split('\n')
-      .filter((line) => !line.trim().startsWith('--'))
-      .join('\n')
-      .split(';')
-      .map((statement) => statement.trim())
-      .filter((statement) => statement.length > 0);
-    for (const statement of statements) await database.pool.query(statement);
-  }
+  for (const path of BASE_SEED_PATHS) await runSeed(database, path);
 }
 
 export interface IdentityTestContext {
@@ -191,7 +196,7 @@ export interface ApiResponse {
 
 export async function callApi(
   context: IdentityTestContext,
-  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   path: string,
   options: { body?: unknown; binaryBody?: Buffer; mimeType?: string; sessionCookie?: string } = {},
 ): Promise<ApiResponse> {

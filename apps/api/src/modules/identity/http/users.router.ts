@@ -9,6 +9,7 @@ import {
   deactivateUser,
   listUsers,
   replaceUserRoles,
+  updateUserContact,
   type UserChangeFailure,
 } from '../application/user-administration.js';
 import { ADMIN_ROLE, ROLE_CODES } from '../domain/role-code.js';
@@ -16,6 +17,7 @@ import type { UserAccount } from '../persistence/users-repository.js';
 import { getCurrentUser, requireRole, requireSession } from './authorization.js';
 import { IDENTITY_PROBLEMS } from './identity-problems.js';
 import { toUserResponse } from './user-response.js';
+import { whatsappPhoneSchema } from './whatsapp-phone-schema.js';
 
 const MAX_PAGE_SIZE = 100;
 const DEFAULT_PAGE_SIZE = 50;
@@ -34,7 +36,10 @@ const createUserBodySchema = z.strictObject({
   email: z.email().max(190),
   password: z.string().min(1).max(200),
   roles: roleCodesSchema,
+  whatsappPhone: whatsappPhoneSchema.optional(),
 });
+
+const contactBodySchema = z.strictObject({ whatsappPhone: whatsappPhoneSchema });
 
 const replaceRolesBodySchema = z.strictObject({ roles: roleCodesSchema });
 
@@ -113,6 +118,28 @@ export function createUsersRouter(dependencies: IdentityDependencies): Router {
         getCurrentUser(response).id,
         params.data.userId,
         body.data.roles,
+      ),
+    );
+  });
+
+  router.patch('/:userId/contact', async (request, response) => {
+    const params = userIdParamsSchema.safeParse(request.params);
+    const body = contactBodySchema.safeParse(request.body);
+    if (!params.success) {
+      sendValidationProblem(response, params.error);
+      return;
+    }
+    if (!body.success) {
+      sendValidationProblem(response, body.error);
+      return;
+    }
+    respondWithUserChange(
+      response,
+      await updateUserContact(
+        dependencies,
+        getCurrentUser(response).id,
+        params.data.userId,
+        body.data.whatsappPhone,
       ),
     );
   });

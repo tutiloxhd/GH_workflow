@@ -3,7 +3,12 @@ import { NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angula
 import { problemMessage, toApiProblem } from '../../core/api/api-problem';
 import { AuthService } from '../../core/auth/auth.service';
 import { PushService } from '../../core/notifications/push.service';
-import { ROLE_LABELS } from '../../core/users/user.model';
+import {
+  formatWhatsappPhone,
+  INVALID_WHATSAPP_PHONE_MESSAGE,
+  ROLE_LABELS,
+  WHATSAPP_PHONE_HINT,
+} from '../../core/users/user.model';
 
 @Component({
   selector: 'app-profile-page',
@@ -19,12 +24,14 @@ export class ProfilePage {
   protected readonly pushMessage = signal<string | null>(null);
   protected readonly user = this.auth.currentUser;
   protected readonly roleLabels = ROLE_LABELS;
+  protected readonly phoneHint = WHATSAPP_PHONE_HINT;
   protected readonly isSaving = signal(false);
   protected readonly errorMessage = signal<string | null>(null);
   protected readonly saved = signal(false);
   protected readonly form = inject(NonNullableFormBuilder).group({
     name: [this.user()?.name ?? '', [Validators.required, Validators.maxLength(150)]],
     email: [this.user()?.email ?? '', [Validators.required, Validators.email, Validators.maxLength(190)]],
+    whatsappPhone: [formatWhatsappPhone(this.user()?.whatsappPhone ?? null), Validators.maxLength(30)],
   });
 
   constructor() {
@@ -65,12 +72,25 @@ export class ProfilePage {
     }
     this.isSaving.set(true);
     try {
-      const user = await this.auth.updateProfile(this.form.getRawValue());
-      this.form.patchValue({ name: user.name, email: user.email });
+      const { whatsappPhone, ...profile } = this.form.getRawValue();
+      const user = await this.auth.updateProfile({
+        ...profile,
+        whatsappPhone: whatsappPhone.trim() || null,
+      });
+      this.form.patchValue({
+        name: user.name,
+        email: user.email,
+        whatsappPhone: formatWhatsappPhone(user.whatsappPhone),
+      });
       this.form.markAsPristine();
       this.saved.set(true);
     } catch (error) {
-      this.errorMessage.set(problemMessage(toApiProblem(error)));
+      const problem = toApiProblem(error);
+      this.errorMessage.set(
+        problem.code === 'VALIDATION_FAILED' && this.form.controls.whatsappPhone.value.trim()
+          ? INVALID_WHATSAPP_PHONE_MESSAGE
+          : problemMessage(problem),
+      );
     } finally {
       this.isSaving.set(false);
     }

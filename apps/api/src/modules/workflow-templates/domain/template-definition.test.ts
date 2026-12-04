@@ -20,6 +20,9 @@ const task = (code: string, dependsOn: string[] = [], requiresEvidence = false) 
     evidenceForm: requiresEvidence
       ? { fields: [{ name: 'notes', label: 'Notas', type: 'TEXT', isRequired: true }] }
       : null,
+    alert: null,
+    escalation: null,
+    allowsSos: false,
   }) satisfies TaskDefinitionInput;
 
 describe('validación de la definición de una plantilla', () => {

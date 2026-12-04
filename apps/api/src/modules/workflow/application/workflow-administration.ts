@@ -1,7 +1,7 @@
 import { fail, succeed, type Result } from '../../../platform/result.js';
 import { findUserAccountById } from '../../identity/persistence/users-repository.js';
 import type { DeadlineRule } from '../domain/due-date.js';
-import type { ParticipantType } from '../domain/participants.js';
+import { currentHolder, type ParticipantType } from '../domain/participants.js';
 import { isParticipantRegionEligible } from '../domain/participant-eligibility.js';
 import { isTaskClosed, isTaskWorkable, isWorkflowClosed } from '../domain/statuses.js';
 import { canChangeWorkflowLifecycle, isAdmin, type Actor } from '../domain/task-rules.js';
@@ -71,6 +71,11 @@ export function assignParticipants(
     }
 
     for (const assignment of assignments) {
+      const previousPrimaryId = currentHolder(
+        context.participants,
+        assignment.participantType,
+        'PRIMARY',
+      );
       await endCurrentParticipants(
         context.executor,
         workflowId,
@@ -85,6 +90,17 @@ export function assignParticipants(
         validFrom: context.now,
         assignedBy: actor.id,
       });
+      // Quien deja de ser titular recibe aviso (ADR 0018); el historial conserva el cambio.
+      if (previousPrimaryId !== null && previousPrimaryId !== assignment.primaryUserId) {
+        context.record({
+          eventType: 'PARTICIPANT_UNASSIGNED',
+          details: {
+            participantType: assignment.participantType,
+            userId: previousPrimaryId,
+            replacedByUserId: assignment.primaryUserId,
+          },
+        });
+      }
       if (assignment.backupUserId !== null) {
         await insertParticipant(context.executor, {
           workflowId,
@@ -220,22 +236,31 @@ export function suspendWorkflow(
       return done(context);
     }
 
-    await context.changeWorkflow({ status: 'SUSPENDED', suspendedAt: context.now });
-    for (const task of context.tasks) {
-      if (!isTaskWorkable(task.status)) continue;
-      await context.changeTask(task.id, {
-        status: 'SUSPENDED',
-        statusBeforeSuspension: task.status,
-      });
-      context.record({
-        taskId: task.id,
-        eventType: 'TASK_SUSPENDED',
-        details: { code: task.code },
-      });
-    }
-    context.record({ eventType: 'WORKFLOW_SUSPENDED', details: { reason: request.reason } });
+    await suspendOpenWork(context, { reason: request.reason });
     return done(context);
   });
+}
+
+// Suspende el workflow y sus tareas abiertas dentro del comando en curso. La usa también la
+// decisión «No participa» de una revisión (ADR 0018), con la tarea que la originó.
+export async function suspendOpenWork(
+  context: WorkflowContext,
+  details: { readonly reason: string; readonly decidedByTaskId?: number },
+): Promise<void> {
+  await context.changeWorkflow({ status: 'SUSPENDED', suspendedAt: context.now });
+  for (const task of context.tasks) {
+    if (!isTaskWorkable(task.status)) continue;
+    await context.changeTask(task.id, {
+      status: 'SUSPENDED',
+      statusBeforeSuspension: task.status,
+    });
+    context.record({
+      taskId: task.id,
+      eventType: 'TASK_SUSPENDED',
+      details: { code: task.code },
+    });
+  }
+  context.record({ eventType: 'WORKFLOW_SUSPENDED', details });
 }
 
 export interface ResumeRequest {
@@ -270,6 +295,9 @@ export function resumeWorkflow(
       reason: request.reason ?? null,
       trigger: 'RESUME',
     });
+    // Una revisión con «No participa» se completa sin activar a sus sucesoras: se activan al
+    // reanudar, ya con la fecha nueva.
+    await context.activateReadyTasks();
     return done(context);
   });
 }

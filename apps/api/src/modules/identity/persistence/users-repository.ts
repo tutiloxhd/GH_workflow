@@ -17,6 +17,8 @@ export interface UserAccount {
   readonly rut: string | null;
   readonly regionId: number | null;
   readonly regionName: string | null;
+  // Número de WhatsApp normalizado (solo dígitos con código de país, ADR 0017).
+  readonly whatsappPhone: string | null;
   readonly status: UserStatus;
   readonly roles: readonly RoleCode[];
   readonly createdAt: Date;
@@ -35,6 +37,7 @@ const userColumns = {
   rut: users.rut,
   regionId: users.regionId,
   regionName: regions.name,
+  whatsappPhone: users.whatsappPhone,
   status: users.status,
   createdAt: users.createdAt,
 };
@@ -208,6 +211,7 @@ export async function insertUser(
     rut?: string | null;
     adminNewUserId?: number | null;
     regionId?: number | null;
+    whatsappPhone?: string | null;
   },
 ): Promise<number> {
   const [inserted] = await executor.insert(users).values(user).$returningId();
@@ -229,6 +233,14 @@ export async function updateUserProfile(
   profile: { readonly name: string; readonly email: string },
 ): Promise<void> {
   await executor.update(users).set(profile).where(eq(users.id, userId));
+}
+
+export async function updateUserWhatsappPhone(
+  executor: DatabaseExecutor,
+  userId: number,
+  whatsappPhone: string | null,
+): Promise<void> {
+  await executor.update(users).set({ whatsappPhone }).where(eq(users.id, userId));
 }
 
 // Cuenta y bloquea a los demás administradores activos, para que dos cambios concurrentes

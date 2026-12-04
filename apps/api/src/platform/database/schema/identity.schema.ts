@@ -34,6 +34,8 @@ export const users = mysqlTable(
     rut: varchar('rut', { length: 20 }),
     adminNewUserId: int('admin_new_user_id', { unsigned: true }),
     regionId: referenceId('region_id'),
+    // Número de WhatsApp normalizado: solo dígitos con código de país (ADR 0017).
+    whatsappPhone: varchar('whatsapp_phone', { length: 15 }),
     status: varchar('status', { length: 20, enum: USER_STATUSES }).notNull().default('ACTIVE'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -48,6 +50,10 @@ export const users = mysqlTable(
       foreignColumns: [regions.id],
     }),
     check('chk_users_status', sql`${table.status} IN ('ACTIVE', 'INACTIVE', 'BLOCKED')`),
+    check(
+      'chk_users_whatsapp_phone',
+      sql`${table.whatsappPhone} IS NULL OR ${table.whatsappPhone} REGEXP '^[0-9]{8,15}$'`,
+    ),
   ],
 );
 

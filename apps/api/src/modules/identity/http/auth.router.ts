@@ -13,6 +13,7 @@ import {
   type SessionCookieSettings,
 } from './session-cookie.js';
 import { toUserResponse } from './user-response.js';
+import { whatsappPhoneSchema } from './whatsapp-phone-schema.js';
 
 // Límites amplios: solo evitan cargas abusivas; la política se aplica al crear la contraseña.
 const logInBodySchema = z.strictObject({
@@ -22,6 +23,8 @@ const logInBodySchema = z.strictObject({
 const profileBodySchema = z.strictObject({
   name: z.string().trim().min(1).max(150),
   email: z.string().trim().pipe(z.email().max(190)),
+  // Opcional para clientes anteriores: sin el campo, el número no cambia.
+  whatsappPhone: whatsappPhoneSchema.optional(),
 });
 
 export function createAuthRouter(

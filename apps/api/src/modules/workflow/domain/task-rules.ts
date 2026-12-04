@@ -3,6 +3,9 @@ import { currentHolder, type CurrentParticipant } from './participants.js';
 
 // «Asignar gestor y postor» solo se completa con ambos titulares asignados en el workflow.
 export const ASSIGN_PARTICIPANTS_TASK_CODE = 'ASSIGN_MANAGER_AND_BIDDER';
+// Tareas cuyo resultado dispara mensajes especiales del remate (ADR 0018).
+export const GUARANTEE_REVIEW_TASK_CODE = 'GUARANTEE_REVIEW';
+export const AUCTION_RESULT_TASK_CODE = 'PARTICIPATE_AND_RECORD_RESULT';
 
 export const hasRequiredParticipants = (participants: readonly CurrentParticipant[]): boolean =>
   currentHolder(participants, 'MANAGER', 'PRIMARY') !== null &&

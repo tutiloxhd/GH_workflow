@@ -9,8 +9,10 @@ const MVP_TABLES = [
   'login_attempts',
   'notifications',
   'notification_jobs',
+  'notification_award_recipients',
   'notification_outbox',
   'notification_rules',
+  'notification_rule_set_settings',
   'notification_rule_sets',
   'properties',
   'property_source_changes',
@@ -29,6 +31,7 @@ const MVP_TABLES = [
   'users',
   'user_roles',
   'user_sessions',
+  'whatsapp_messages',
   'workflow_events',
   'workflow_instances',
   'workflow_notification_rule_sets',
@@ -49,7 +52,7 @@ describe('esquema inicial de la base', () => {
     await database.close();
   });
 
-  it('crea las 30 tablas del modelo MVP', async () => {
+  it('crea las 33 tablas del modelo MVP', async () => {
     const [rows] = await database.pool.query<RowDataPacket[]>(
       `SELECT table_name AS tableName
          FROM information_schema.tables
@@ -57,7 +60,8 @@ describe('esquema inicial de la base', () => {
         ORDER BY table_name`,
     );
 
-    expect(rows.map((row) => row.tableName as string)).toEqual(MVP_TABLES);
+    // Se comparan ordenadas en JavaScript: el orden de MySQL depende de la collation («_» vs «s»).
+    expect(rows.map((row) => row.tableName as string).sort()).toEqual([...MVP_TABLES].sort());
   });
 
   it('aplicar las migraciones dos veces no falla ni duplica', async () => {

@@ -1,5 +1,9 @@
 import { fail, succeed, type Result } from '../../../platform/result.js';
-import { evidenceSchemaFor, resolveEvidenceForm } from '../domain/evidence-forms.js';
+import {
+  evidenceSchemaFor,
+  findSuspendingChoice,
+  resolveEvidenceForm,
+} from '../domain/evidence-forms.js';
 import { isValidEvidencePhoto, MAX_EVIDENCE_PHOTOS } from '../domain/evidence-photos.js';
 import { participantTypeForRole } from '../domain/participants.js';
 import { isTaskClosed, isTaskWorkable } from '../domain/statuses.js';
@@ -11,6 +15,7 @@ import {
 } from '../domain/task-rules.js';
 import {
   endCurrentParticipants,
+  findTaskEvidenceData,
   findTaskEvidenceDefinition,
   hasEvidence,
   countEvidencePhotos,
@@ -22,6 +27,7 @@ import {
   type TaskRecord,
 } from '../persistence/workflow-repository.js';
 import { runTaskCommand } from './run-workflow-command.js';
+import { suspendOpenWork } from './workflow-administration.js';
 import type { WorkflowContext } from './workflow-context.js';
 import type { WorkflowDependencies, WorkflowFailure } from './workflow-dependencies.js';
 
@@ -210,10 +216,12 @@ export function completeTask(
       return fail('EVIDENCE_REQUIRED');
     }
     const definition = await findTaskEvidenceDefinition(context.executor, taskId);
-    if (definition && resolveEvidenceForm(definition.code, definition.evidenceForm)?.requiresPhoto &&
-        await countEvidencePhotos(context.executor, taskId) === 0) {
+    const form = definition ? resolveEvidenceForm(definition.code, definition.evidenceForm) : null;
+    if (form?.requiresPhoto && await countEvidencePhotos(context.executor, taskId) === 0) {
       return fail('EVIDENCE_PHOTO_REQUIRED');
     }
+    const evidence = await findTaskEvidenceData(context.executor, taskId);
+    const suspendingChoice = evidence ? findSuspendingChoice(form, evidence) : null;
 
     await context.changeTask(taskId, {
       status: 'COMPLETED',
@@ -221,9 +229,59 @@ export function completeTask(
       completedBy: actor.id,
       ...(task.startedAt ? {} : { startedAt: context.now }),
     });
-    context.record({ taskId, eventType: 'TASK_COMPLETED', details: { code: task.code } });
+    context.record({
+      taskId,
+      eventType: 'TASK_COMPLETED',
+      details: {
+        code: task.code,
+        ...(suspendingChoice ? { decision: suspendingChoice.option.value } : {}),
+      },
+    });
+
+    // «No participa» (ADR 0018): la revisión se completa y el workflow queda suspendido sin
+    // activar las tareas siguientes; se activarán al reanudar.
+    if (suspendingChoice && evidence) {
+      const reason = typeof evidence.reason === 'string' ? evidence.reason : null;
+      context.record({
+        taskId,
+        eventType: 'PARTICIPATION_DECLINED',
+        details: {
+          code: task.code,
+          field: suspendingChoice.field.name,
+          decision: suspendingChoice.option.value,
+          reason,
+        },
+      });
+      await suspendOpenWork(context, {
+        reason: [`${task.name}: ${suspendingChoice.option.label}`, reason].filter(Boolean).join(' — '),
+        decidedByTaskId: taskId,
+      });
+      return succeed({ workflowId: context.workflow.id });
+    }
     await context.activateReadyTasks();
     await context.completeWorkflowIfFinished();
+    return succeed({ workflowId: context.workflow.id });
+  });
+}
+
+// SOS (ADR 0018): el titular informa un problema que escala de inmediato a ADMIN. La tarea sigue
+// abierta; un administrador puede reasignarla o suspender el workflow.
+export function raiseTaskSos(
+  dependencies: WorkflowDependencies,
+  actor: Actor,
+  taskId: number,
+  reason: string,
+): Promise<Result<TaskCommandResult, WorkflowFailure>> {
+  return runTaskCommand(dependencies, taskId, actor.id, async (context) => {
+    const task = context.findTask(taskId);
+    if (!task) return fail('TASK_NOT_FOUND');
+    const relation = relationToTask(actor, task);
+    if (relation === 'UNRELATED' || relation === 'ADMIN') return fail('FORBIDDEN');
+    if (!task.allowsSos) return fail('SOS_NOT_ALLOWED');
+    const authorized = await authorizeWork(context, actor, taskId);
+    if (!authorized.isSuccess) return authorized;
+
+    context.record({ taskId, eventType: 'TASK_SOS_RAISED', details: { code: task.code, reason } });
     return succeed({ workflowId: context.workflow.id });
   });
 }
